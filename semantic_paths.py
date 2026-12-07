@@ -112,25 +112,37 @@ def generate(kind,values):
             d,w=p["quirk_end_depth"],p["quirk_end_width"];pts=((0.,y),(-d,y),(-d,y+w),(0.,y+w))
             for a,b in zip(pts,pts[1:]): line(out,a,b)
     elif kind=="STEP_PROFILE":
+        # Each complete step starts at its riser foot and ends at the far
+        # edge of its upper tread. No ground-level tread or trailing riser.
         x=y=0.
         for i in range(1,p["step_count"]+1):
-            tread,rise=step_size(p,i);nx,ny=x+tread,y+rise
-            line(out,(x,y),(nx,y));mode=p["nose_mode"]
-            if mode=="NONE": line(out,(nx,y),(nx,ny))
+            tread,rise=step_size(p,i)
+            nx,ny=x+tread,y+rise
+            mode=p["nose_mode"]
+            if mode=="NONE":
+                line(out,(x,y),(x,ny))
             else:
-                proj=min(p["nose_projection"],tread*.45);depth=min(p["nose_depth"],rise*.9)
-                bottom=(nx,ny-depth);top=(nx,ny)
-                line(out,(nx,y),bottom)
+                # Nose projects towards the lower level, with depth limited
+                # to the current riser and projection to the adjacent tread.
+                proj=min(p["nose_projection"],tread*.45)
+                if i>1:
+                    proj=min(proj,step_size(p,i-1)[0]*.45)
+                depth=min(p["nose_depth"],rise*.9)
+                bottom=(x,ny-depth)
+                top=(x,ny)
+                line(out,(x,y),bottom)
                 if mode=="SQUARE":
-                    pts=(bottom,(nx-proj,ny-depth),(nx-proj,ny),top)
-                    for a,b in zip(pts,pts[1:]): line(out,a,b)
+                    pts=(bottom,(x-proj,ny-depth),(x-proj,ny),top)
+                    for a,b in zip(pts,pts[1:]):
+                        line(out,a,b)
                 elif mode=="ROUND":
-                    center=(nx,ny-depth*.5)
+                    center=(x,ny-depth*.5)
                     for a,b in ((-math.pi/2,-math.pi),(-math.pi,-3*math.pi/2)):
                         out.append(g.cubic_ellipse_arc(center,proj,depth*.5,a,b))
                 else:
-                    line(out,bottom,(nx-proj,ny-depth))
-                    out.append(g.cubic_ellipse_arc((nx,ny-depth),proj,depth,math.pi,math.pi/2))
+                    line(out,bottom,(x-proj,ny-depth))
+                    out.append(g.cubic_ellipse_arc((x,ny-depth),proj,depth,math.pi,math.pi/2))
+            line(out,(x,ny),(nx,ny))
             x,y=nx,ny
     else: raise ValueError("Unknown semantic path: "+str(kind))
     pinned=[]

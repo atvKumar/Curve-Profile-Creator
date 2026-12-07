@@ -43,6 +43,23 @@ class Integrated(unittest.TestCase):
             self.assertAlmostEqual(segs[-1].p1[1],.064)
             scaled=r.scale_length_parameters("STEP_PROFILE",params,2.)
             self.assertAlmostEqual(s.step_size(scaled,3)[0],.062)
+    def test_complete_step_terminations(self):
+        for n in (1,2,5,64):
+            for mode in ("NONE","SQUARE","ROUND","OVOLO"):
+                segs=self.check("STEP_PROFILE",{"step_count":n,"tread1":.020,"rise1":.015,"nose_mode":mode})
+                self.assertEqual(segs[0].p0,(0.,0.))
+                self.assertAlmostEqual(segs[0].p1[0],0.)
+                self.assertGreater(segs[0].p1[1],0.)
+                self.assertAlmostEqual(segs[-1].p0[1],n*.015)
+                self.assertAlmostEqual(segs[-1].p1[1],n*.015)
+                self.assertAlmostEqual(segs[-1].p1[0]-segs[-1].p0[0],.020)
+                self.assertAlmostEqual(segs[-1].p1[0],n*.020)
+                if mode=="NONE":
+                    self.assertEqual(len(segs),2*n)
+                    for i in range(n):
+                        self.assertAlmostEqual(segs[2*i].p1[0],segs[2*i].p0[0])
+                        self.assertAlmostEqual(segs[2*i+1].p1[1],segs[2*i+1].p0[1])
+
     def test_migration(self):
         old=[{"id":"a","primitive_id":"LINE","parameters":{"width":.03},
               "matrix_profile":[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],

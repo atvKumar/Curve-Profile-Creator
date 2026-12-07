@@ -53,3 +53,14 @@ Consolidated quarter/half-round cores retain Circle/Ellipse selection in
 Fullness mode. G/B also enables the selected extension when it was off.
 The legacy directional test exercises only legacy packed IDs; the new
 single-object topology has its own integrated regression suite.
+
+## G4.3.1 — Complete step terminations
+The Step generator now traverses each riser before its upper tread.
+N steps produce N full rises and N full upper treads; no ground-level
+leading tread or trailing vertical riser. All four nosing modes retain
+their nominal rise/run endpoints. The first nose may project beyond the
+start riser towards the lower level. Unequal-step nose projection is also
+limited by the preceding tread. Total nominal endpoint displacement is
+unchanged. Existing G4.3 STEP_PROFILE trial records regenerate with the
+corrected shape on reopen; legacy SINGLE_STEP and DOUBLE_STEP unchanged.
+Committed geometry remains untouched until explicit recommit.
