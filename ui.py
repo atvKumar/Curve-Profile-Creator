@@ -1,8 +1,9 @@
 import bpy
-from bpy.types import Panel
+from bpy.types import Operator, Panel
+from bpy.props import StringProperty
 
 from . import architectural_components, architectural_recipes, compound_geometry, placement_parameters, primitives, user_profiles, viewport_overlay
-from . import EXTENSION_VERSION
+from . import EXTENSION_VERSION, component_palette
 
 
 def _section_header(box, settings, prop_name, label, icon):
@@ -261,6 +262,35 @@ def _selected_cpc_part(context):
     return obj
 
 
+class CPC_OT_SelectPaletteComponent(Operator):
+    bl_idname = "cpc.select_palette_component"
+    bl_label = "Select Component"
+    bl_options = {'INTERNAL'}
+
+    component_id: StringProperty(options={'HIDDEN'})
+
+    @classmethod
+    def description(cls, context, properties):
+        item = component_palette.entry(properties.component_id)
+        return f"{item[2]} — {item[3]}" if item else cls.bl_label
+
+    def execute(self, context):
+        item = component_palette.entry(self.component_id)
+        if not item:
+            self.report({'ERROR'}, "Unknown CPC component")
+            return {'CANCELLED'}
+        group, ident, _, _ = item
+        settings = context.scene.cpc_settings
+        field = {'BASIC': 'parametric_part',
+                 'CONSTRUCTED': 'constructed_shape',
+                 'ARCH': 'arch_component'}[group]
+        if settings.construction_kind != group:
+            settings.construction_kind = group
+        if getattr(settings, field) != ident:
+            setattr(settings, field, ident)
+        return {'FINISHED'}
+
+
 class CPC_PT_Main(Panel):
     bl_label = "Curve Profile Creator"
     bl_idname = "CPC_PT_main"
@@ -272,41 +302,52 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text=f"Version {EXTENSION_VERSION} • Interactive Viewport", icon='INFO')
+        row.label(text="0.5.0 development • G1", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
-        self._draw_construction(layout, context, settings)
-        self._draw_build(layout, context, settings)
-        self._draw_user_profiles(layout, context, settings)
-        self._draw_sweep(layout, context, settings)
+        addon = context.preferences.addons.get(__package__)
+        owner = addon.preferences if addon and hasattr(addon.preferences, "ui_tab") else settings
+        layout.prop(owner, "ui_tab", expand=True)
+        if owner.ui_tab == 'BUILD':
+            self._draw_construction(layout, context, settings)
+            self._draw_build(layout, context, settings)
+        elif owner.ui_tab == 'LIBRARY':
+            self._draw_user_profiles(layout, context, settings)
+        else:
+            self._draw_sweep(layout, context, settings)
 
     def _draw_construction(self, layout, context, settings):
         box = layout.box()
-        box.label(text="1. Add Component", icon='CURVE_BEZCURVE')
-        box.prop(settings, "construction_kind", expand=True)
+        box.label(text="Components", icon='CURVE_BEZCURVE')
+        field = {'BASIC': 'parametric_part',
+                 'CONSTRUCTED': 'constructed_shape',
+                 'ARCH': 'arch_component'}[settings.construction_kind]
+        part = getattr(settings, field)
+        grid = box.grid_flow(row_major=True, columns=0, even_columns=True,
+                             even_rows=True, align=True)
+        grid.scale_x = 1.6
+        grid.scale_y = 1.6
+        for group, ident, label, _ in component_palette.CATALOGUE:
+            icon_id = component_palette.icon_id(ident)
+            op = grid.operator(
+                "cpc.select_palette_component",
+                text="" if icon_id else label,
+                icon_value=icon_id,
+                depress=(group == settings.construction_kind and ident == part),
+            )
+            op.component_id = ident
+        # Keep both native Bezier actions available until Draw Profile is validated.
+        grid.operator("cpc.add_custom_bezier", text="", icon='CURVE_BEZCURVE')
+        grid.operator("cpc.adopt_bezier_part", text="", icon='OUTLINER_OB_CURVE')
 
-        if settings.construction_kind == 'BASIC':
-            box.prop(settings, "parametric_part", text="Component")
-            part = settings.parametric_part
-            _draw_arc_intent(box, part)
-        elif settings.construction_kind == 'CONSTRUCTED':
-            box.prop(settings, "constructed_shape", text="Shape")
-            part = settings.constructed_shape
-        else:
-            box.prop(settings, "arch_component", text="Component")
-            part = settings.arch_component
-
-        if _disclosure(box, settings, "show_precreation_parameters", "Initial Parameters"):
-            params = box.box()
-            if settings.construction_kind in {'ARCH', 'CONSTRUCTED'}:
-                _draw_arch_params(params, settings, part, prefix="arch_")
-            else:
-                _draw_primitive_params(params, settings, part, prefix="parametric_")
-
+        selected = component_palette.entry(part)
+        box.label(text=selected[2] if selected else part)
+        params = box.column(align=True)
         if settings.construction_kind in {'ARCH', 'CONSTRUCTED'}:
-            label = "Place Constructed Shape" if settings.construction_kind == 'CONSTRUCTED' else "Place Architectural Component"
-            box.operator("cpc.place_architectural_component", text=label, icon='ADD')
+            _draw_arch_params(params, settings, part, prefix="arch_")
+            box.operator("cpc.place_architectural_component", text="Place Component", icon='ADD')
         else:
+            _draw_primitive_params(params, settings, part, prefix="parametric_")
             box.operator("cpc.place_part", text="Place Component", icon='ADD')
 
         if _disclosure(box, settings, "show_placement_advanced", "Placement Settings"):
@@ -440,8 +481,7 @@ class CPC_PT_Main(Panel):
 
     def _draw_build(self, layout, context, settings):
         box = layout.box()
-        if not _section_header(box, settings, "show_build_profile", "2. Build Profile", 'MOD_CURVE'):
-            return
+        box.label(text="Profile", icon='MOD_CURVE')
 
         selected = _selected_cpc_part(context)
         if selected:
@@ -450,24 +490,6 @@ class CPC_PT_Main(Panel):
             info = box.row()
             info.enabled = False
             info.label(text="Select a CPC construction part to edit it")
-
-        custom = box.box()
-        custom.label(text="Custom Bézier", icon='CURVE_BEZCURVE')
-        add = custom.row()
-        add.operator(
-            "cpc.add_custom_bezier",
-            text="Add Custom Bézier",
-            icon='ADD',
-        )
-        hint = custom.row()
-        hint.enabled = False
-        hint.label(text="2 points • forward tangent • Aligned handles")
-        adopt = custom.row()
-        adopt.operator(
-            "cpc.adopt_bezier_part",
-            text="Adopt Selected Blender Bézier",
-            icon='OUTLINER_OB_CURVE',
-        )
 
         editing_profile_id = str(getattr(settings, "editing_profile_id", "") or "").strip()
         if editing_profile_id:
@@ -510,8 +532,7 @@ class CPC_PT_Main(Panel):
 
     def _draw_user_profiles(self, layout, context, settings):
         box = layout.box()
-        if not _section_header(box, settings, "show_user_profiles", "3. User Profiles", 'ASSET_MANAGER'):
-            return
+        box.label(text="User Profiles", icon='ASSET_MANAGER')
 
         source = context.object if context.object and context.object.type == 'CURVE' and not context.object.get("cpc_part") else settings.active_profile
         if source:
@@ -592,8 +613,7 @@ class CPC_PT_Main(Panel):
 
     def _draw_sweep(self, layout, context, settings):
         box = layout.box()
-        if not _section_header(box, settings, "show_sweep", "4. Sweep", 'MOD_SKIN'):
-            return
+        box.label(text="Native Sweep", icon='MOD_SKIN')
 
         box.prop(settings, "active_profile", text="Profile")
         row = box.row(align=True)
@@ -635,10 +655,11 @@ class CPC_PT_Main(Panel):
             advanced.prop(settings, "path_resolution", text="Path Resolution")
 
 
-_CLASSES = (CPC_PT_Main,)
+_CLASSES = (CPC_OT_SelectPaletteComponent, CPC_PT_Main)
 
 
 def register():
+    component_palette.register()
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
 
@@ -646,3 +667,4 @@ def register():
 def unregister():
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)
+    component_palette.unregister()
