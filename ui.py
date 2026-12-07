@@ -302,7 +302,7 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text="0.5.0 development • G1", icon='INFO')
+        row.label(text="0.5.0 development • G2", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
         addon = context.preferences.addons.get(__package__)
@@ -350,12 +350,21 @@ class CPC_PT_Main(Panel):
             _draw_primitive_params(params, settings, part, prefix="parametric_")
             box.operator("cpc.place_part", text="Place Component", icon='ADD')
 
+        snap = box.column(align=True)
+        snap.label(text="Snapping", icon='SNAP_ON')
+        row = snap.row(align=True)
+        row.prop(settings, "snap_grid", text="Grid", toggle=True)
+        row.prop(settings, "snap_endpoints", text="End", toggle=True)
+        row.prop(settings, "snap_tangents", text="Tan", toggle=True)
+        row.prop(settings, "snap_midpoints", text="Mid", toggle=True)
+        if settings.snap_grid:
+            snap.prop(settings, "snap_grid_spacing", text="Spacing")
         if _disclosure(box, settings, "show_placement_advanced", "Placement Settings"):
             advanced = box.box()
             row = advanced.row(align=True)
             row.prop(settings, "snap_pixels", text="Snap Radius")
             row.prop(settings, "rotation_snap_degrees", text="Rotation Snap°")
-            advanced.label(text="Semantic snaps: endpoint/origin → tangent → midpoint")
+            advanced.label(text="Priority: endpoints → tangents → midpoints → grid")
             advanced.label(text="Tab endpoint • X/Y flip • Wheel scale • A auto-align • R rotate")
             if settings.construction_kind in {'ARCH', 'CONSTRUCTED'}:
                 component_id = settings.constructed_shape if settings.construction_kind == 'CONSTRUCTED' else settings.arch_component
@@ -600,16 +609,7 @@ class CPC_PT_Main(Panel):
             advanced.prop(settings, "user_profile_library_path", text="Folder")
             hint = advanced.row()
             hint.enabled = False
-            hint.label(text="Blank = Blender extension user storage / profiles")
-            persistent = advanced.row()
-            persistent.enabled = False
-            persistent.label(text="Custom folder is stored in CPC Preferences and reused across Blender files")
-            note = advanced.row()
-            note.enabled = False
-            note.label(text=".cpcprofile JSON is authoritative; PNG is a regenerable thumbnail")
-            registry = advanced.row()
-            registry.enabled = False
-            registry.label(text="cpc_library.json stores only user-managed category names")
+            hint.label(text="Blank: default extension storage")
 
     def _draw_sweep(self, layout, context, settings):
         box = layout.box()
@@ -632,13 +632,13 @@ class CPC_PT_Main(Panel):
         obj = context.object
         if obj and obj.type == 'MESH' and obj.mode == 'EDIT':
             box.operator("cpc.sweep_selected_edges", icon='OUTLINER_OB_CURVE')
-        elif obj and obj.type == 'CURVE':
+        elif obj and obj.type == 'CURVE' and obj != settings.active_profile:
             box.operator("cpc.apply_profile_to_curve", icon='MOD_CURVE')
             box.operator("cpc.convert_sweep_to_mesh", icon='OUTLINER_OB_MESH')
         else:
             col = box.column()
             col.enabled = False
-            col.label(text="Edit mesh edges or select a Curve to sweep")
+            col.label(text="Select a separate path curve or mesh edges")
 
         if _disclosure(box, settings, "show_sweep_advanced", "Sweep Settings"):
             advanced = box.box()
