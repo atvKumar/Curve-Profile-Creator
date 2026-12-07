@@ -56,6 +56,37 @@ EXTENSION_DIRECTION_ITEMS = (
     ('CUSTOM', "Custom Angle", "Outward direction measured from local positive X"),
 )
 _DIRECTIONS = frozenset(item[0] for item in EXTENSION_DIRECTION_ITEMS)
+FILLET_PAIR_COMPONENTS = frozenset({
+    'OVOLO_FILLETS', 'CAVETTO_FILLETS', 'CYMA_RECTA_FILLETS', 'CYMA_REVERSA_FILLETS',
+})
+# Cycle in angular order so each press turns the extension by a quarter turn,
+# followed by the geometry-derived tangent mode. Custom stays a panel option.
+DIRECTION_CYCLE = ("NEG_X", "POS_Y", "POS_X", "NEG_Y", "TANGENT")
+DIRECTION_LABELS = {"NEG_X": "-X", "POS_X": "+X", "POS_Y": "+Y",
+                    "NEG_Y": "-Y", "TANGENT": "Tangent", "CUSTOM": "Custom"}
+
+
+def cycle_extension_direction(current, reverse=False):
+    try:
+        index = DIRECTION_CYCLE.index(current)
+    except ValueError:
+        return DIRECTION_CYCLE[-1 if reverse else 0]
+    return DIRECTION_CYCLE[(index + (-1 if reverse else 1)) % len(DIRECTION_CYCLE)]
+
+
+def extension_shortcut_lines(params, component_id):
+    if component_id not in DIRECTIONAL_COMPONENTS:
+        return []
+    start = DIRECTION_LABELS.get(params.get("start_direction"), "Tangent")
+    end = DIRECTION_LABELS.get(params.get("end_direction"), "Tangent")
+    lengths = ("F Both / J End (unlink)" if params.get("equal_fillets", True)
+               else "F Start / J End")
+    if component_id in FILLET_PAIR_COMPONENTS:
+        lengths += " • Q Equal " + ("On" if params.get("equal_fillets", True) else "Off")
+    else:
+        lengths = "F Fascia • J End Fillet"
+    return [lengths, f"G Start {start} • B End {end} • Shift reverse"]
+
 
 ARCHITECTURAL_LABELS = {item[0]: item[1] for item in ARCHITECTURAL_COMPONENT_ITEMS}
 ALL_COMPONENT_LABELS = dict(ARCHITECTURAL_LABELS)

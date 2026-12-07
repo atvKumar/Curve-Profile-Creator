@@ -621,14 +621,20 @@ def _draw_selected_semantic_hud(context, obj):
         else:
             value_text = viewport_semantics.format_field_value(context,field)
             color = _COLOR_HOVER if is_hover else (_COLOR_TEXT if field.editable else _COLOR_MUTED)
-        prefix = f"{field.label}  "
+        optical_keys = {"scotia_p1_x":"D", "scotia_p1_y":"F", "scotia_p2_x":"J",
+                        "scotia_p2_y":"K", "scotia_start_tension":"L", "scotia_end_tension":"T"}
+        key = optical_keys.get(field.field_id, "")
+        prefix = f"[{key}] {field.label}  " if key else f"{field.label}  "
         rows.append((prefix+value_text,color,
                      field.field_id if edit_active and field.editable else "",prefix))
     if edit_active:
         rows.append(("Drag value • Click to type • Esc exit",_COLOR_MUTED,"",""))
         rows.append(("Shift fine • Ctrl snap",_COLOR_MUTED,"",""))
         if viewport_semantics.target_kind(obj) == "COMPONENT":
-            rows.append(("L/W/H/D/F • Tab anchor",_COLOR_MUTED,"",""))
+            if any(f.field_id == "scotia_p1_x" for f in fields):
+                rows.append(("W/H size • D/F P1 • J/K P2 • L/T tension",_COLOR_MUTED,"",""))
+            else:
+                rows.append(("L/W/H/D/F/J • Tab anchor",_COLOR_MUTED,"",""))
         if _STATE.message:
             color = _COLOR_ERROR if _STATE.message.startswith("Error") else _COLOR_MUTED
             rows.append((_STATE.message,color,"",""))

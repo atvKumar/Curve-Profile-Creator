@@ -162,15 +162,30 @@ def _placement_overlay_lines(op, context):
     lines.append(f"Size  {float(getattr(op, '_semantic_size', 1.0)):.3f}× • Auto Align {'On' if getattr(op, '_auto_align', True) else 'Off'}")
     try:
         params = op._placement_parameter_map()
-        shortcuts = placement_parameters.shortcut_text(params)
-        lines.append((shortcuts + " • " if shortcuts else "") + "R Rotate")
+        component_id = getattr(op, "_component_id", "")
+        values = getattr(op, "_arch_params", None) or {}
+        if component_id == "CLASSICAL_SCOTIA" and values.get("scotia_mode") == "OPTICAL":
+            lines.extend(["W Projection • H Height",
+                          "D P1 X • F P1 Y • J P2 X • K P2 Y",
+                          "L Start tension • T End tension • R Rotate"])
+        elif component_id in architectural_recipes.DIRECTIONAL_COMPONENTS:
+            primary = tuple(item for item in params if item.hotkey not in {"F","J"})
+            shortcuts = placement_parameters.shortcut_text(primary)
+            if shortcuts:
+                lines.append(shortcuts + " • R Rotate")
+            lines.extend(architectural_recipes.extension_shortcut_lines(values,component_id))
+        else:
+            shortcuts = placement_parameters.shortcut_text(params)
+            lines.append((shortcuts + " • " if shortcuts else "") + "R Rotate")
     except Exception:
         lines.append("R Rotate • Tab Swap End • X/Y Flip")
     return lines
 
 def _sync_placement_overlay(op, context, event=None):
     if event is not None:
-        op._overlay_mouse_region = (float(event.mouse_region_x), float(event.mouse_region_y))
+        region = _placement_window_region(context)
+        if region is not None:
+            op._overlay_mouse_region = (float(event.mouse_x-region.x), float(event.mouse_y-region.y))
     mouse_region = tuple(getattr(op, "_overlay_mouse_region", (24.0, 24.0)))
 
     if getattr(op, "_dimension_mode", None):
@@ -223,15 +238,21 @@ def _sync_placement_overlay(op, context, event=None):
     )
 
 
+def _placement_window_region(context):
+    area = getattr(context, "area", None)
+    return next((r for r in area.regions if r.type == 'WINDOW'), context.region) if area else context.region
+
+
 def _begin_placement_overlay(op, context, event):
-    op._overlay_mouse_region = (float(event.mouse_region_x), float(event.mouse_region_y))
+    region = _placement_window_region(context)
+    op._overlay_mouse_region = (float(event.mouse_x-region.x), float(event.mouse_y-region.y)) if region else (0.0, 0.0)
     viewport_overlay.begin_modal(
         _placement_overlay_owner(op),
         title=_placement_overlay_title(op),
         mode="Place",
         mouse_region=op._overlay_mouse_region,
         area_ptr=int(context.area.as_pointer()) if context.area else 0,
-        region_ptr=int(context.region.as_pointer()) if context.region else 0,
+        region_ptr=int(region.as_pointer()) if region else 0,
     )
     _sync_placement_overlay(op, context, event)
 
@@ -644,9 +665,9 @@ class CPC_OT_PlacePart(Operator):
         self._obj = None
 
     def _mouse_to_builder_plane(self, context, event):
-        region = context.region
+        region = _placement_window_region(context)
         rv3d = context.space_data.region_3d
-        coord = Vector((event.mouse_region_x, event.mouse_region_y))
+        coord = Vector((event.mouse_x-region.x, event.mouse_y-region.y))
         ray_origin = view3d_utils.region_2d_to_origin_3d(region, rv3d, coord)
         ray_dir = view3d_utils.region_2d_to_vector_3d(region, rv3d, coord)
         plane_point = context.scene.cursor.location.copy()
@@ -673,9 +694,9 @@ class CPC_OT_PlacePart(Operator):
         convenience. Endpoint snaps create endpoint junctions; midpoint snaps
         create persistent hosted attachments for Maintain Connected behavior.
         """
-        region = region if region is not None else context.region
+        region = region if region is not None else _placement_window_region(context)
         rv3d = context.space_data.region_3d
-        mouse2d = Vector((event.mouse_region_x, event.mouse_region_y)) if mouse2d is None else Vector(mouse2d)
+        mouse2d = Vector((event.mouse_x-region.x, event.mouse_y-region.y)) if mouse2d is None else Vector(mouse2d)
         origin = context.scene.cursor.location.copy() if origin is None else origin.copy()
         settings = _settings(context)
         max_px = float(settings.snap_pixels)
@@ -1032,8 +1053,8 @@ class CPC_OT_PlacePart(Operator):
         self._dimension_last_mouse_x = event.mouse_region_x
         self._dimension_raw_delta = 0.0
         self._dimension_start_value = self._get_placement_dimension(mode)
-        self._scotia_dimension_baseline = (dict(self._arch_params)
-            if getattr(self, "_arch_params", None) and self._arch_params.get("scotia_mode") == "OPTICAL" else None)
+        self._packed_dimension_baseline = (dict(self._arch_params)
+            if getattr(self, "_arch_params", None) is not None else None)
         self._dimension_numeric = ""
         self._dimension_target = self._current_target.copy()
         self._dimension_outward = self._current_outward.copy() if self._current_outward is not None else None
@@ -1054,8 +1075,8 @@ class CPC_OT_PlacePart(Operator):
         self._dimension_last_mouse_x = event.mouse_region_x
         self._dimension_raw_delta = 0.0
         self._dimension_start_value = self._get_placement_dimension(self._dimension_mode)
-        self._scotia_dimension_baseline = (dict(self._arch_params)
-            if getattr(self, "_arch_params", None) and self._arch_params.get("scotia_mode") == "OPTICAL" else None)
+        self._packed_dimension_baseline = (dict(self._arch_params)
+            if getattr(self, "_arch_params", None) is not None else None)
         self._dimension_numeric = ""
         _sync_placement_overlay(self, context, event)
         return True
@@ -1112,11 +1133,23 @@ class CPC_OT_PlacePart(Operator):
                         return {'RUNNING_MODAL'}
                 if self._cycle_dimension_descriptor(context, event):
                     return {'RUNNING_MODAL'}
+            # A different direct shortcut switches fields without another
+            # click. Do not consume letters while a typed unit is in progress.
+            if (event.type != self._dimension_mode and
+                event.type in placement_parameters.HOTKEY_ORDER and
+                not str(getattr(self, "_dimension_numeric", "") or "") and
+                placement_parameters.by_hotkey(self._placement_parameter_map(),event.type)):
+                self._begin_dimension_adjust(context,event,event.type)
+                return {'RUNNING_MODAL'}
             if event.type in {'ESC', 'RIGHTMOUSE'}:
-                if getattr(self, "_scotia_dimension_baseline", None) is not None:
-                    self._arch_params = dict(self._scotia_dimension_baseline)
-                self._set_placement_dimension(context, self._dimension_mode, self._dimension_start_value)
-                self._scotia_dimension_baseline = None
+                if getattr(self, "_packed_dimension_baseline", None) is not None:
+                    self._arch_params = dict(self._packed_dimension_baseline)
+                    self._local_matrices = architectural_components.refresh_preview(
+                        self._obj, self._parts, self._component_id, self._arch_params)
+                    self._orient_preview(context,self._dimension_target,self._dimension_outward)
+                else:
+                    self._set_placement_dimension(context, self._dimension_mode, self._dimension_start_value)
+                self._packed_dimension_baseline = None
                 self._dimension_mode = None
                 self._dimension_field = ""
                 self._dimension_numeric = ""
@@ -1153,7 +1186,7 @@ class CPC_OT_PlacePart(Operator):
                         self.report({'WARNING'}, f"Invalid dimension: {exc}")
                         _sync_placement_overlay(self, context, event)
                         return {'RUNNING_MODAL'}
-                self._scotia_dimension_baseline = None
+                self._packed_dimension_baseline = None
                 self._dimension_mode = None
                 self._dimension_field = ""
                 self._dimension_numeric = ""
@@ -1162,7 +1195,7 @@ class CPC_OT_PlacePart(Operator):
                 _sync_placement_overlay(self, context, event)
                 return {'RUNNING_MODAL'}
             if event.type == 'LEFTMOUSE':
-                self._scotia_dimension_baseline = None
+                self._packed_dimension_baseline = None
                 self._dimension_mode = None
                 self._dimension_field = ""
                 self._dimension_numeric = ""
@@ -1323,7 +1356,7 @@ class CPC_OT_PlacePart(Operator):
                 self._auto_align = not self._auto_align
                 self._refresh_preview(context, event)
                 return {'RUNNING_MODAL'}
-            if event.type in {'L', 'W', 'H', 'D', 'F'}:
+            if event.type in placement_parameters.HOTKEY_ORDER:
                 if self._begin_dimension_adjust(context, event, event.type):
                     return {'RUNNING_MODAL'}
             if event.type == 'R':
@@ -1443,13 +1476,17 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
         value = float(value)
         if not math.isfinite(value):
             raise ValueError("Enter a finite dimension")
-        baseline = getattr(self, "_scotia_dimension_baseline", None)
+        baseline = getattr(self, "_packed_dimension_baseline", None)
         if baseline is not None:
             self._arch_params = dict(baseline)
         if descriptor.semantic != "SIGNED_LENGTH":
             value = max(value,1e-6)
         if descriptor.field == "scotia_p2_y":
             value = max(value, self._arch_params["scotia_p1_y"] + max(self._arch_params["height"]*1e-5,1e-9))
+        if descriptor.field == "fillet_b" and self._component_id in architectural_recipes.FILLET_PAIR_COMPONENTS:
+            # Selecting J and changing the end length explicitly separates
+            # the pair, even if the creation panel had Equal Fillets enabled.
+            self._arch_params["equal_fillets"] = False
         self._arch_params[descriptor.field] = value
         self._arch_params = architectural_recipes.normalize_parameters(self._component_id, self._arch_params)
         self._local_matrices = architectural_components.refresh_preview(
@@ -1484,7 +1521,7 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
             if str(getattr(settings, "construction_kind", "ARCH")) == "CONSTRUCTED"
             else settings.arch_component
         )
-        self._scotia_dimension_baseline = None
+        self._packed_dimension_baseline = None
         self._arch_params = architectural_components.scene_parameters(settings, self._component_id)
         try:
             proxy, parts, local_matrices, instance_id = architectural_components.create_preview(
@@ -1608,6 +1645,32 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
         return {'FINISHED'}
 
     def modal(self, context, event):
+        if (self._component_id in architectural_recipes.DIRECTIONAL_COMPONENTS
+            and not self._rotate_mode and event.value == 'PRESS'
+            and not self._dimension_numeric and event.type in {'G','B','Q'}):
+            if event.type == 'Q' and self._component_id not in architectural_recipes.FILLET_PAIR_COMPONENTS:
+                return {'RUNNING_MODAL'}
+            # Accept the current mouse-adjusted value before changing direction.
+            self._dimension_mode = None
+            self._dimension_field = ""
+            self._dimension_numeric = ""
+            self._packed_dimension_baseline = None
+            if event.type == 'Q':
+                self._arch_params["equal_fillets"] = not self._arch_params.get("equal_fillets",True)
+            else:
+                key = "start_direction" if event.type == 'G' else "end_direction"
+                self._arch_params[key] = architectural_recipes.cycle_extension_direction(
+                    self._arch_params.get(key,"TANGENT"), reverse=bool(event.shift))
+            self._arch_params = architectural_recipes.normalize_parameters(self._component_id,self._arch_params)
+            self._local_matrices = architectural_components.refresh_preview(
+                self._obj,self._parts,self._component_id,self._arch_params)
+            if self._current_target is not None:
+                self._orient_preview(context,self._current_target,self._current_outward)
+            self._hold_target_after_rotate = True
+            self._hold_mouse_region = Vector((event.mouse_region_x,event.mouse_region_y))
+            _sync_placement_overlay(self,context,event)
+            context.area.tag_redraw()
+            return {'RUNNING_MODAL'}
         if not self._rotate_mode and not self._dimension_mode and event.value == 'PRESS' and event.type in {'LEFTMOUSE', 'RET', 'NUMPAD_ENTER'}:
             return self._finalize(context)
         return CPC_OT_PlacePart.modal(self, context, event)
@@ -2050,12 +2113,14 @@ class CPC_OT_ViewportDimensionEdit(Operator):
                         self._activate_field(context, fields[(idx + 1) % len(fields)], mouse_region)
                     return {'RUNNING_MODAL'}
 
-                if event.type in {'L', 'W', 'H', 'D', 'F'} and not self._input_text:
+                if event.type in placement_parameters.HOTKEY_ORDER and not self._input_text:
                     matches = viewport_semantics.shortcut_fields(self._target, event.type)
                     ids = [item.field_id for item in matches]
-                    if len(ids) > 1 and self._active_field in ids:
-                        current_index = ids.index(self._active_field)
-                        next_field = matches[(current_index + 1) % len(matches)]
+                    if matches:
+                        if self._active_field in ids:
+                            next_field = matches[(ids.index(self._active_field)+1)%len(matches)]
+                        else:
+                            next_field = matches[0]
                         self._cancel_field(mouse_region)
                         self._activate_field(context, next_field, mouse_region)
                         return {'RUNNING_MODAL'}
@@ -2127,7 +2192,7 @@ class CPC_OT_ViewportDimensionEdit(Operator):
                     return {'RUNNING_MODAL'}
                 return {'PASS_THROUGH'}
 
-            if event.type in {'L', 'W', 'H', 'D', 'F'}:
+            if event.type in placement_parameters.HOTKEY_ORDER:
                 field = viewport_semantics.shortcut_field(self._target, event.type)
                 if field:
                     self._activate_field(context, field, mouse_region)

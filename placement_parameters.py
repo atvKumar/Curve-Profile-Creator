@@ -19,7 +19,7 @@ class PlacementParameter:
     chord_field: str = ""
 
 
-HOTKEY_ORDER = ("L", "W", "H", "D", "F")
+HOTKEY_ORDER = ("L", "W", "H", "D", "F", "J", "K", "T")
 
 
 def _ordered(items: Sequence[PlacementParameter]):
@@ -64,9 +64,9 @@ def architectural_parameters(component_id: str, values: Mapping | None = None):
     arc_mode = str(values.get("arc_construction_mode", "ARC_DEPTH") or "ARC_DEPTH").upper()
 
     fillet = PlacementParameter("F", "fillet_a", "Fillet", "MEMBER_SIZE")
-    fillets = (fillet,) if values.get("equal_fillets", True) else (
-        PlacementParameter("F", "fillet_a", "Start Fillet", "MEMBER_SIZE"),
-        PlacementParameter("F", "fillet_b", "End Fillet", "MEMBER_SIZE"),
+    fillets = (
+        PlacementParameter("F", "fillet_a", "Both Fillets" if values.get("equal_fillets", True) else "Start Fillet", "MEMBER_SIZE"),
+        PlacementParameter("J", "fillet_b", "End Fillet", "MEMBER_SIZE"),
     )
 
     if component_id in {"OVOLO_FILLETS", "CAVETTO_FILLETS"}:
@@ -96,7 +96,8 @@ def architectural_parameters(component_id: str, values: Mapping | None = None):
         items = [
             PlacementParameter("W", "width", "Chord" if arc_mode == "ARC_DEPTH" else "Curve Width", "WIDTH_OR_CHORD"),
             PlacementParameter("H", "fascia", "Fascia", "HEIGHT_OR_RISE"),
-            PlacementParameter("F", "fillet_a", "Fillet", "MEMBER_SIZE"),
+            PlacementParameter("F", "fascia", "Start Fascia", "MEMBER_SIZE"),
+            PlacementParameter("J", "fillet_a", "End Fillet", "MEMBER_SIZE"),
         ]
         if arc_mode == "ARC_DEPTH":
             items.append(PlacementParameter("D", "arc_depth", "Arc Depth", "ARC_DEPTH"))
@@ -136,11 +137,11 @@ def architectural_parameters(component_id: str, values: Mapping | None = None):
         if values.get("scotia_mode") == "OPTICAL":
             items.extend((
                 PlacementParameter("D", "scotia_p1_x", "P1 X", "SIGNED_LENGTH"),
-                PlacementParameter("D", "scotia_p2_x", "P2 X", "SIGNED_LENGTH"),
+                PlacementParameter("J", "scotia_p2_x", "P2 X", "SIGNED_LENGTH"),
                 PlacementParameter("F", "scotia_p1_y", "P1 Y", "POINT_Y"),
-                PlacementParameter("F", "scotia_p2_y", "P2 Y", "POINT_Y"),
+                PlacementParameter("K", "scotia_p2_y", "P2 Y", "POINT_Y"),
                 PlacementParameter("L", "scotia_start_tension", "Start Tension", "FACTOR"),
-                PlacementParameter("L", "scotia_end_tension", "End Tension", "FACTOR"),
+                PlacementParameter("T", "scotia_end_tension", "End Tension", "FACTOR"),
             ))
         return _ordered(items)
 

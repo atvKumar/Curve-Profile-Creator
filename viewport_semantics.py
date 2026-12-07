@@ -652,12 +652,19 @@ def shortcut_fields(obj, key):
     key = str(key or "").upper()
     fields = fields_for(obj)
     preferred = {
-        'L': ("length", "scotia_start_tension", "scotia_end_tension"),
+        'L': ("length", "scotia_start_tension"),
+        'T': ("scotia_end_tension",),
         'W': ("chord", "arch_chord", "width", "arch_width", "nose_chord", "nose_width", "tread1"),
         'H': ("height", "arch_height", "fascia", "cove_height", "rise1"),
-        'D': ("depth", "arch_depth", "nose_depth", "cove_depth", "scotia_p1_x", "scotia_p2_x"),
-        'F': ("fillet", "fillet_a", "cove_chord", "cove_width", "scotia_p1_y", "scotia_p2_y"),
+        'D': ("depth", "arch_depth", "nose_depth", "cove_depth", "scotia_p1_x"),
+        'F': ("fascia", "fillet", "fillet_a", "cove_chord", "cove_width", "scotia_p1_y"),
+        'J': ("scotia_p2_x", "fillet_b"),
+        'K': ("scotia_p2_y",),
     }.get(key, ())
+    if key == "J" and any(f.field_id == "fascia" for f in fields):
+        preferred = ("fillet",)
+    if key == "F" and any(f.field_id == "fascia" for f in fields):
+        preferred = ("fascia",)
     result = []
     for field_id in preferred:
         for field in fields:

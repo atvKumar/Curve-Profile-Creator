@@ -893,7 +893,7 @@ class CPC_PG_Settings(PropertyGroup):
     arch_convex_fullness: FloatProperty(name="Convex Fullness", default=1.0, min=0.2, max=1.8, precision=2)
     arch_fillet_a: FloatProperty(name="Fillet A", default=0.005, min=0.0001, soft_max=0.25, unit='LENGTH')
     arch_fillet_b: FloatProperty(name="Fillet B", default=0.005, min=0.0001, soft_max=0.25, unit='LENGTH')
-    arch_equal_fillets: BoolProperty(name="Equal Fillets", default=True)
+    arch_equal_fillets: BoolProperty(name="Equal Fillets", default=False)
     arch_start_direction: EnumProperty(name="Start Direction", items=EXTENSION_DIRECTION_ITEMS, default='NEG_X')
     arch_end_direction: EnumProperty(name="End Direction", items=EXTENSION_DIRECTION_ITEMS, default='POS_X')
     arch_start_angle: FloatProperty(name="Start Angle", default=math.pi, unit='ROTATION', subtype='ANGLE')

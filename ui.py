@@ -179,6 +179,10 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
     if component_id in architectural_recipes.DIRECTIONAL_COMPONENTS:
         directions = layout.column(align=True)
         directions.label(text="Extension Directions (Local)")
+        directions.label(text="G: Start direction • B: End direction")
+        directions.label(text="F: Start length • J: End length")
+        if component_id in architectural_recipes.FILLET_PAIR_COMPONENTS:
+            directions.label(text="Q: Equal lengths • J unlinks on edit")
         for side in ("start", "end"):
             directions.prop(owner, prefix + side + "_direction", text=side.title())
             if getattr(owner, prefix + side + "_direction") == 'CUSTOM':
@@ -227,8 +231,8 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
             row = layout.row(align=True)
             row.prop(owner, prefix+"scotia_start_tension", text="Start Tension")
             row.prop(owner, prefix+"scotia_end_tension", text="End Tension")
-            layout.label(text="C2 spline • D: P1/P2 X • F: P1/P2 Y")
-            layout.label(text="L: Start/End Tension")
+            layout.label(text="D/F: P1 X/Y • J/K: P2 X/Y")
+            layout.label(text="L: Start Tension • T: End Tension")
             if prefix == "cpc_arch_":
                 try:
                     import json
@@ -322,7 +326,7 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text="0.5.0 development • G4.2 Scotia", icon='INFO')
+        row.label(text="0.5.0 development • G4.2.1 Controls", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
         addon = context.preferences.addons.get(__package__)
