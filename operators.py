@@ -8,7 +8,7 @@ from mathutils import Matrix, Vector, geometry as mu_geometry
 from bpy_extras import view3d_utils
 
 from . import architectural_components, architectural_recipes, compound_geometry, connected_transforms, geometry, interaction_units, junctions, library, placement_parameters, primitives, profile_presets, profile_transforms, properties, primitive_geometry, semantic_gestures, user_profiles, viewport_overlay, viewport_semantics
-from . import EXTENSION_VERSION
+from . import EXTENSION_VERSION, construction_snap
 
 
 def _settings(context):
@@ -187,6 +187,16 @@ def _sync_placement_overlay(op, context, event=None):
         snap_kind = str(getattr(op, "_snap_kind", "") or "ORIGIN")
         snap_label = str(getattr(op, "_snap_label", "") or "Builder Origin")
 
+    # Packed recipes display their real children, not their endpoint proxy.
+    preview_objects = getattr(op, "_parts", None) or [getattr(op, "_obj", None)]
+    preview_chains = []
+    for obj in preview_objects:
+        if obj is not None:
+            preview_chains.extend(geometry.sample_curve_object_world(obj, resolution=20))
+    preview_endpoints = []
+    proxy = getattr(op, "_obj", None)
+    if proxy is not None:
+        preview_endpoints = [library.object_endpoint_world(proxy, i) for i in (0, 1)]
     viewport_overlay.update_modal(
         owner=_placement_overlay_owner(op),
         title=_placement_overlay_title(op),
@@ -198,6 +208,9 @@ def _sync_placement_overlay(op, context, event=None):
         snap_world=snap_world,
         anchor_label="End anchor" if int(getattr(op, "anchor_index", 0)) else "Start anchor",
         lines=_placement_overlay_lines(op, context),
+        preview_chains=preview_chains,
+        preview_endpoints=preview_endpoints,
+        anchor_index=int(getattr(op, "anchor_index", 0)),
     )
 
 
@@ -653,7 +666,8 @@ class CPC_OT_PlacePart(Operator):
         region = context.region
         rv3d = context.space_data.region_3d
         mouse2d = Vector((event.mouse_region_x, event.mouse_region_y))
-        max_px = float(_settings(context).snap_pixels)
+        settings = _settings(context)
+        max_px = float(settings.snap_pixels)
         candidates = []
 
         def add_candidate(priority, world, outward, hit, kind, label):
@@ -666,7 +680,8 @@ class CPC_OT_PlacePart(Operator):
 
         # Builder origin is an explicit anchor and therefore shares endpoint priority.
         origin = context.scene.cursor.location.copy()
-        add_candidate(0, origin, None, None, "ORIGIN", "Builder Origin")
+        if settings.snap_endpoints:
+            add_candidate(0, origin, None, None, "ORIGIN", "Builder Origin")
 
         try:
             free_target = self._mouse_to_builder_plane(context, event)
@@ -681,19 +696,20 @@ class CPC_OT_PlacePart(Operator):
 
             for endpoint, world in ((0, start), (1, end)):
                 outward = library.object_endpoint_outward_world(obj, endpoint)
-                add_candidate(0, world, outward, (obj, endpoint), "ENDPOINT", f"Endpoint • {obj.name} • {'End' if endpoint else 'Start'}")
+                if settings.snap_endpoints:
+                    add_candidate(0, world, outward, (obj, endpoint), "ENDPOINT", f"Endpoint • {obj.name} • {'End' if endpoint else 'Start'}")
 
                 # Tangent continuation is a semantic construction ray.  Project
                 # the current builder-plane mouse point onto the outward ray and
                 # only offer points in the continuation direction.
-                if free_target is not None and outward is not None and outward.length > 1.0e-8:
+                if settings.snap_tangents and free_target is not None and outward is not None and outward.length > 1.0e-8:
                     tangent = outward.normalized()
                     along = (free_target - world).dot(tangent)
                     if along > 1.0e-6:
                         tangent_world = world + tangent * along
                         add_candidate(1, tangent_world, outward, None, "TANGENT", f"Tangent • {obj.name} • {'End' if endpoint else 'Start'}")
 
-            midpoint = _curve_midpoint_world(obj)
+            midpoint = _curve_midpoint_world(obj) if settings.snap_midpoints else None
             if midpoint is not None:
                 primitive_id = str(obj.get("cpc_primitive_id", ""))
                 if primitive_id == 'LINE':
@@ -712,9 +728,16 @@ class CPC_OT_PlacePart(Operator):
                 }
                 add_candidate(2, midpoint, None, host_hit, "MIDPOINT", f"{midpoint_label} • {obj.name}")
 
-        if not candidates:
-            return None
-        return min(candidates, key=lambda c: (c[0], c[1]))
+        if candidates:
+            return min(candidates, key=lambda c: (c[0], c[1]))
+        # Grid is a positional fallback, never a semantic junction or tangent.
+        # Unlike endpoint snaps, grid quantization does not depend on zoom.
+        if settings.snap_grid and free_target is not None:
+            target = Vector(construction_snap.snap_xy(
+                free_target, origin, float(settings.snap_grid_spacing)))
+            label = "Grid • " + interaction_units.format_length(context, float(settings.snap_grid_spacing))
+            return (3, 0.0, target, None, None, "GRID", label)
+        return None
 
     def _orient_preview(self, context, target_world, outward=None):
         local_anchor = library.curve_endpoint_local(self._obj, self.anchor_index)
