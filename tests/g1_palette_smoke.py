@@ -38,7 +38,8 @@ for group, ident, label, _ in palette.CATALOGUE:
         failures.append(f"{ident}: {exc}")
 
 assert hasattr(settings, "ui_tab")
-assert hasattr(settings, "palette_large_previews")
+assert not hasattr(settings, "palette_large_previews")
+assert hasattr(bpy.ops.cpc, "draw_profile")
 assert hasattr(bpy.types.UILayout, "template_icon")
 assert hasattr(bpy.ops.cpc, "select_palette_component")
 if failures:

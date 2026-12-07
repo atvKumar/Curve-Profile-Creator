@@ -724,12 +724,6 @@ class CPC_PG_Settings(PropertyGroup):
         default='BUILD',
     )
 
-    palette_large_previews: BoolProperty(
-        name="Large Component Previews",
-        description="Show larger native preview images with selection buttons below; disable for the compact icon-only palette",
-        default=True,
-    )
-
     viewport_guides: BoolProperty(
         name="Viewport Guides",
         description="Show CPC transient anchor, HUD and snap-intent overlays in the 3D Viewport",

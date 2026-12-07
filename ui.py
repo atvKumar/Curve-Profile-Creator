@@ -302,7 +302,7 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text="0.5.0 development • G2.3", icon='INFO')
+        row.label(text="0.5.0 development • G3.1", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
         addon = context.preferences.addons.get(__package__)
@@ -318,16 +318,13 @@ class CPC_PT_Main(Panel):
 
     def _draw_construction(self, layout, context, settings):
         box = layout.box()
-        header = box.row(align=True)
-        header.label(text="Components", icon='CURVE_BEZCURVE')
-        header.prop(settings, "palette_large_previews", text="Large", toggle=True)
+        box.label(text="Components", icon='CURVE_BEZCURVE')
         field = {'BASIC': 'parametric_part',
                  'CONSTRUCTED': 'constructed_shape',
                  'ARCH': 'arch_component'}[settings.construction_kind]
         part = getattr(settings, field)
         grid = box.grid_flow(row_major=True, columns=0, even_columns=True,
                              even_rows=True, align=True)
-        large = settings.palette_large_previews
         # Native operator icons are drawn at Blender's normal icon size.
         # Use actual large preview widgets in the gallery, with a native
         # selection button under each preview (template_icon is display-only).
@@ -345,31 +342,23 @@ class CPC_PT_Main(Panel):
         for group, ident, label, _ in component_palette.VISIBLE_CATALOGUE:
             icon_id = component_palette.icon_id(ident)
             selected = group == settings.construction_kind and ident == part
-            if large:
-                cell = grid.column(align=True)
-                if icon_id:
-                    image = cell.row(align=True)
-                    image.alignment = 'CENTER'
-                    image.template_icon(icon_value=icon_id, scale=2.6)
-                else:
-                    cell.label(text="Preview missing", icon='ERROR')
-                action = cell.row(align=True)
-                action.scale_y = 0.85
-                op = action.operator(
-                    "cpc.select_palette_component",
-                    text=short_labels.get(ident, label),
-                    depress=selected,
-                )
+            cell = grid.column(align=True)
+            if icon_id:
+                image = cell.row(align=True)
+                image.alignment = 'CENTER'
+                image.template_icon(icon_value=icon_id, scale=2.6)
             else:
-                # Compact mode remains a one-click icon-only tool palette.
-                op = grid.operator(
-                    "cpc.select_palette_component",
-                    text="" if icon_id else label,
-                    icon_value=icon_id,
-                    depress=selected,
-                )
+                cell.label(text="Preview missing", icon='ERROR')
+            action = cell.row(align=True)
+            action.scale_y = 0.85
+            op = action.operator(
+                "cpc.select_palette_component",
+                text=short_labels.get(ident, label),
+                depress=selected,
+            )
             op.component_id = ident
-        # Keep both native Bezier actions reachable in either gallery mode.
+        box.operator("cpc.draw_profile", text="Draw Profile", icon='CURVE_BEZCURVE')
+        # Keep the existing native workflow until the new Draw tool is validated.
         row = box.row(align=True)
         row.operator("cpc.add_custom_bezier", text="Add Bézier", icon='CURVE_BEZCURVE')
         row.operator("cpc.adopt_bezier_part", text="Adopt Bézier", icon='OUTLINER_OB_CURVE')

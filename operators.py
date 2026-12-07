@@ -8,7 +8,7 @@ from mathutils import Matrix, Vector, geometry as mu_geometry
 from bpy_extras import view3d_utils
 
 from . import architectural_components, architectural_recipes, compound_geometry, connected_transforms, geometry, interaction_units, junctions, library, placement_parameters, primitives, profile_presets, profile_transforms, properties, primitive_geometry, semantic_gestures, user_profiles, viewport_overlay, viewport_semantics
-from . import EXTENSION_VERSION, construction_snap
+from . import EXTENSION_VERSION, construction_snap, draw_geometry
 
 
 def _settings(context):
@@ -652,7 +652,7 @@ class CPC_OT_PlacePart(Operator):
             return view3d_utils.region_2d_to_location_3d(region, rv3d, coord, plane_point)
         return hit
 
-    def _nearest_snap(self, context, event):
+    def _nearest_snap(self, context, event, *, region=None, mouse2d=None, origin=None, free_target=None, plane_tolerance=None, candidate_filter=None):
         """Return the best CPC placement snap using semantic priority first.
 
         Candidate tuple:
@@ -663,14 +663,19 @@ class CPC_OT_PlacePart(Operator):
         convenience. Endpoint snaps create endpoint junctions; midpoint snaps
         create persistent hosted attachments for Maintain Connected behavior.
         """
-        region = context.region
+        region = region if region is not None else context.region
         rv3d = context.space_data.region_3d
-        mouse2d = Vector((event.mouse_region_x, event.mouse_region_y))
+        mouse2d = Vector((event.mouse_region_x, event.mouse_region_y)) if mouse2d is None else Vector(mouse2d)
+        origin = context.scene.cursor.location.copy() if origin is None else origin.copy()
         settings = _settings(context)
         max_px = float(settings.snap_pixels)
         candidates = []
 
         def add_candidate(priority, world, outward, hit, kind, label):
+            if plane_tolerance is not None and abs(world.z-origin.z) > plane_tolerance:
+                return
+            if candidate_filter is not None and not candidate_filter(hit, kind):
+                return
             screen = view3d_utils.location_3d_to_region_2d(region, rv3d, world, default=None)
             if screen is None:
                 return
@@ -679,14 +684,14 @@ class CPC_OT_PlacePart(Operator):
                 candidates.append((int(priority), float(dist), world.copy(), outward.copy() if outward is not None else None, hit, kind, label))
 
         # Builder origin is an explicit anchor and therefore shares endpoint priority.
-        origin = context.scene.cursor.location.copy()
         if settings.snap_endpoints:
             add_candidate(0, origin, None, None, "ORIGIN", "Builder Origin")
 
-        try:
-            free_target = self._mouse_to_builder_plane(context, event)
-        except Exception:
-            free_target = None
+        if free_target is None:
+            try:
+                free_target = self._mouse_to_builder_plane(context, event)
+            except Exception:
+                free_target = None
 
         for obj in _active_builder_parts(context.scene, _settings(context)):
             if obj == self._obj:
@@ -2186,6 +2191,340 @@ class CPC_OT_ReconnectTouchingEndpoints(Operator):
         )
         return {'FINISHED'}
 
+
+
+class CPC_OT_DrawProfile(Operator):
+    bl_idname = "cpc.draw_profile"
+    bl_label = "Draw Profile"
+    bl_description = "Draw one native Bezier profile from continuous lines and tangent arcs"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    _obj = None
+    _nearest_snap = CPC_OT_PlacePart._nearest_snap
+    _OWNER = "DRAW_PROFILE"
+
+    @classmethod
+    def poll(cls, context):
+        return (getattr(context,"mode","") == 'OBJECT'
+                and getattr(context,"area",None) is not None
+                and context.area.type == 'VIEW_3D')
+
+    def invoke(self, context, event):
+        region = next((r for r in context.area.regions if r.type == 'WINDOW'),None)
+        if region is None or context.space_data.region_3d is None:
+            self.report({'ERROR'}, "A 3D viewport window is required")
+            return {'CANCELLED'}
+        self._area_ptr = context.area.as_pointer()
+        self._region_ptr = region.as_pointer()
+        self._origin = context.scene.cursor.location.copy()
+        self._start = None
+        self._start_hit = None
+        self._start_tangent = None
+        self._history = []
+        self._mode = 'LINE'
+        self._axis = ''
+        self._typed = ''
+        self._candidate = None
+        self._candidate_hit = None
+        self._target = None
+        self._error = ''
+        self._obj = None
+        viewport_overlay.begin_modal(self._OWNER,title="Draw Profile",mode="DRAW",
+                                     area_ptr=self._area_ptr,region_ptr=self._region_ptr)
+        self._hud(context)
+        context.workspace.status_text_set("Draw Profile | Click start • L Line • A Arc • Enter Finish • Esc Cancel")
+        context.window_manager.modal_handler_add(self)
+        return {'RUNNING_MODAL'}
+
+    def _spans(self):
+        return tuple(seg for spans, _ in self._history for seg in spans)
+
+    def _end(self):
+        return self._history[-1][0][-1].p1 if self._history else self._start
+
+    def _tangent(self):
+        return draw_geometry.end_tangent(self._history[-1][0]) if self._history else self._start_tangent
+
+    def _world(self, p):
+        return (p[0],p[1],self._origin.z)
+
+    def _region(self,context):
+        if context.area is None or context.area.as_pointer() != self._area_ptr:
+            return None
+        return next((r for r in context.area.regions if r.as_pointer() == self._region_ptr),None)
+
+    def _snap_allowed(self,context,hit,kind):
+        if kind != 'ENDPOINT' or hit is None:
+            return True
+        obj, index = hit
+        if junctions.hosted_attachment(obj,index):
+            return False
+        jid = junctions.endpoint_id(obj,index)
+        if not jid:
+            return True
+        # Do not silently create a branch or clear a hosted relation.
+        return not any(junctions.endpoint_id(other,k) == jid
+                       for other in _active_builder_parts(context.scene,_settings(context))
+                       for k in (0,1) if other != obj or k != index)
+
+    def _hud(self,context,snap=None):
+        spans = self._spans()
+        if self._candidate:
+            spans += self._candidate
+        chain = [self._world(p) for p in draw_geometry.sample(spans)] if spans else []
+        ends = []
+        if self._start is not None:
+            target = self._target or self._end()
+            ends = [self._world(self._start),self._world(target)]
+        lines = ["Click start point" if self._start is None else
+                 f"{self._mode.title()} • {len(self._history)} span(s)"]
+        if self._axis:
+            lines.append(f"Axis: {self._axis}")
+        if self._start is not None and self._target is not None:
+            chord = math.hypot(self._target[0]-self._end()[0],self._target[1]-self._end()[1])
+            lines.append("Chord: "+interaction_units.format_length(context,chord))
+        if self._typed:
+            lines.append("Typed chord: "+self._typed)
+        if self._error:
+            lines.append(self._error)
+        lines += ["L Line • A Tangent arc • X/Y Axis", "Click point • Enter Finish",
+                  "Type chord + Enter • Backspace Undo", "Esc Cancel • Open profiles only"]
+        viewport_overlay.update_modal(owner=self._OWNER,mode="DRAW",lines=lines,
+            snap_kind=snap[5] if snap else "",snap_label=snap[6] if snap else "",
+            snap_world=snap[2] if snap else None,preview_chains=[chain] if chain else [],
+            preview_endpoints=ends,anchor_index=1)
+
+    def _update(self,context,event,region):
+        self._candidate = None
+        self._candidate_hit = None
+        self._error = ''
+        coord = Vector((event.mouse_x-region.x,event.mouse_y-region.y))
+        rv3d = context.space_data.region_3d
+        ray = view3d_utils.region_2d_to_origin_3d(region,rv3d,coord)
+        direction = view3d_utils.region_2d_to_vector_3d(region,rv3d,coord)
+        if abs(direction.z) < 1e-8:
+            self._target = None
+            self._error = "Use Top view or a non-edge-on drawing view"
+            self._hud(context)
+            return
+        free = ray+direction*((self._origin.z-ray.z)/direction.z)
+        free.z = self._origin.z
+        snap = self._nearest_snap(context,event,region=region,mouse2d=coord,
+                                  origin=self._origin,free_target=free,
+                                  plane_tolerance=1e-7,
+                                  candidate_filter=lambda hit,kind:self._snap_allowed(context,hit,kind))
+        world = snap[2].copy() if snap else free.copy()
+        hit = snap[4] if snap else None
+        self._target = (world.x,world.y)
+        if self._start is None:
+            self._candidate_hit = hit
+            self._start_direction = tuple(snap[3][:2]) if snap and snap[3] is not None else None
+            self._hud(context,snap)
+            return
+        end = self._end()
+        # Explicit axis and typed chord are higher priority than semantic snaps.
+        if self._axis or self._typed:
+            if self._typed:
+                world = free.copy()
+            if self._axis == 'X':
+                world.y = end[1]
+            elif self._axis == 'Y':
+                world.x = end[0]
+            if self._typed or (snap and (world-snap[2]).length > 1e-8):
+                hit,snap = None,None
+        if self._typed:
+            try:
+                dx,dy = world.x-end[0],world.y-end[1]
+                n = math.hypot(dx,dy)
+                if n <= 1e-9:
+                    raise ValueError("Move mouse to choose chord direction")
+                length = interaction_units.parse_length(context,self._typed,reference_value=n)
+                if not math.isfinite(length) or length <= 1e-9:
+                    raise ValueError("Chord length must be positive")
+                world.x,world.y = end[0]+dx*length/n,end[1]+dy*length/n
+            except (ValueError,OverflowError) as exc:
+                self._error = str(exc)
+                self._target = (world.x,world.y)
+                self._hud(context)
+                return
+        self._target = (world.x,world.y)
+        if math.hypot(self._target[0]-self._start[0],self._target[1]-self._start[1]) <= 1e-9:
+            self._error = "Closed profiles are deferred; choose another endpoint"
+            self._hud(context)
+            return
+        try:
+            if self._mode == 'ARC':
+                tangent = self._tangent()
+                if tangent is None:
+                    raise ValueError("Draw a line first or start from a tangent snap")
+                self._candidate = draw_geometry.tangent_arc_span(end,tangent,self._target)
+            else:
+                self._candidate = draw_geometry.line_span(end,self._target)
+            self._candidate_hit = hit
+        except ValueError as exc:
+            self._error = str(exc)
+        self._hud(context,snap)
+
+    def _accept(self,context):
+        if self._start is None:
+            if self._target is None:
+                return False
+            self._start = self._target
+            self._start_hit = self._candidate_hit
+            self._start_tangent = getattr(self,"_start_direction",None)
+        elif self._candidate:
+            self._history.append((self._candidate,self._candidate_hit))
+        else:
+            return False
+        self._candidate = None
+        self._candidate_hit = None
+        self._typed = ''
+        self._error = ''
+        self._hud(context)
+        return True
+
+    def _cleanup(self,context):
+        viewport_overlay.clear_modal(self._OWNER)
+        context.workspace.status_text_set(None)
+
+    def cancel(self,context):
+        self._cleanup(context)
+
+    def _finish(self,context):
+        if not self._history:
+            self._error = "Draw at least one span before Finish"
+            self._hud(context)
+            return {'RUNNING_MODAL'}
+        settings = _settings(context)
+        end_hit = self._history[-1][1]
+        parts = _active_builder_parts(context.scene,settings)
+        # Validate attachments again; no scene writes before this check.
+        for hit in (self._start_hit,end_hit):
+            if hit is None:
+                continue
+            host = hit.get("host") if isinstance(hit,dict) else hit[0]
+            if host not in parts:
+                self._error = "Snap target is no longer in the active construction"
+                self._hud(context)
+                return {'RUNNING_MODAL'}
+            if not isinstance(hit,dict) and not self._snap_allowed(context,hit,"ENDPOINT"):
+                self._error = "Snap endpoint is already connected"
+                self._hud(context)
+                return {'RUNNING_MODAL'}
+        try:
+            spec = draw_geometry.bezier_spec(self._spans())
+            seq = _next_seq(context.scene,settings)
+            coll = library.ensure_builder_collection(context.scene)
+            obj = geometry.create_custom_bezier_part("CPC_Drawn_Profile",spec,coll)
+        except Exception as exc:
+            self.report({'ERROR'},str(exc))
+            self._cleanup(context)
+            return {'CANCELLED'}
+        obj.matrix_world = Matrix.Translation(Vector(self._world(self._start)))
+        obj["cpc_part"] = True
+        obj["cpc_custom_bezier"] = True
+        obj["cpc_preview"] = False
+        obj["cpc_seq"] = seq
+        obj["cpc_anchor_index"] = 0
+        obj["cpc_primitive_id"] = ""
+        obj["cpc_primitive_name"] = "Custom Bézier"
+        _ensure_component_id(obj)
+        editing_id = str(getattr(settings,"editing_profile_id","") or "").strip()
+        if editing_id:
+            obj["cpc_owner_profile_id"] = editing_id
+        else:
+            obj["cpc_build_session_id"] = _ensure_build_session(context)
+        obj.show_in_front = True
+        obj.hide_set(False)
+        obj.hide_render = False
+        for index, hit in enumerate((self._start_hit,end_hit)):
+            if isinstance(hit,dict):
+                junctions.set_hosted_attachment(obj,index,hit["host"],
+                    kind=hit.get("kind","MIDPOINT"),fraction=hit.get("fraction",0.5))
+            elif hit is not None:
+                junctions.connect_endpoints(obj,index,hit[0],hit[1],objects=parts+[obj])
+        connected_transforms.sync_object(obj)
+        for other in tuple(context.selected_objects):
+            other.select_set(False)
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
+        self._cleanup(context)
+        self.report({'INFO'}, "Created one editable CPC Bézier component")
+        return {'FINISHED'}
+
+    def modal(self,context,event):
+        if event.type in {'ESC','RIGHTMOUSE'} and event.value == 'PRESS':
+            self._cleanup(context)
+            return {'CANCELLED'}
+        region = self._region(context)
+        if region is None:
+            return {'PASS_THROUGH'}
+        x,y = event.mouse_x-region.x,event.mouse_y-region.y
+        inside = 0 <= x < region.width and 0 <= y < region.height
+        if event.type in {'MIDDLEMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE','TRACKPADPAN','TRACKPADZOOM'}:
+            return {'PASS_THROUGH'}
+        if event.type == 'MOUSEMOVE':
+            if inside:
+                self._update(context,event,region)
+            return {'RUNNING_MODAL'}
+        if event.value != 'PRESS':
+            return {'RUNNING_MODAL'}
+        if event.type in {'RET','NUMPAD_ENTER'}:
+            if self._typed:
+                if inside:
+                    self._update(context,event,region)
+                    self._accept(context)
+                return {'RUNNING_MODAL'}
+            return self._finish(context)
+        if event.type == 'LEFTMOUSE':
+            if inside and not viewport_overlay.hit_test_hud(x,y,area_ptr=self._area_ptr,region_ptr=self._region_ptr):
+                # Ignore click on overlapping N-panel/toolbar, not just region bounds.
+                if not any(r.type in {'UI','TOOLS','HEADER','TOOL_HEADER'} and
+                           r.width > 1 and r.height > 1 and
+                           r.x <= event.mouse_x < r.x+r.width and
+                           r.y <= event.mouse_y < r.y+r.height for r in context.area.regions):
+                    self._update(context,event,region)
+                    self._accept(context)
+            return {'RUNNING_MODAL'}
+        if event.type == 'BACK_SPACE':
+            if self._typed:
+                self._typed = self._typed[:-1]
+            elif self._history:
+                self._history.pop()
+            else:
+                self._start = self._start_hit = self._start_tangent = None
+            self._candidate = None
+            self._target = None
+            if inside:
+                self._update(context,event,region)
+            else:
+                self._hud(context)
+            return {'RUNNING_MODAL'}
+        if event.type in {'L','A','X','Y','C'} and not self._typed:
+            if event.type == 'L':
+                self._mode = 'LINE'
+            elif event.type == 'A':
+                if self._start is None or self._tangent() is None:
+                    self._error = "First draw a line or snap to an existing tangent"
+                    self._hud(context)
+                    return {'RUNNING_MODAL'}
+                self._mode = 'ARC'
+            elif event.type in {'X','Y'}:
+                self._axis = '' if self._axis == event.type else event.type
+            else:
+                self._error = "Close is deferred until cyclic persistence is supported"
+                self._hud(context)
+                return {'RUNNING_MODAL'}
+            if inside:
+                self._update(context,event,region)
+            return {'RUNNING_MODAL'}
+        char = getattr(event,"unicode","") or ""
+        if self._start is not None and char and len(char) == 1 and char in ("0123456789.+-/ mMcCiInNftFT" + chr(39) + chr(34)):
+            self._typed += char
+            if inside:
+                self._update(context,event,region)
+            return {'RUNNING_MODAL'}
+        return {'RUNNING_MODAL'}
 
 
 class CPC_OT_AddCustomBezier(Operator):
@@ -3847,6 +4186,7 @@ _CLASSES = (
     CPC_OT_SetEditAnchor,
     CPC_OT_AdjustPartRotation,
     CPC_OT_ReconnectTouchingEndpoints,
+    CPC_OT_DrawProfile,
     CPC_OT_AddCustomBezier,
     CPC_OT_AdoptBezierPart,
     CPC_OT_DeleteLastPart,

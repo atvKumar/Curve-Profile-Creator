@@ -50,6 +50,7 @@ class ViewportInteractionState:
 _STATE = ViewportInteractionState()
 _UNSET = object()
 _DIM_HIT_RECTS = {}
+_HUD_RECTS = {}
 
 
 # Restrained functional colors distinguish hover/active state without
@@ -73,7 +74,8 @@ def _settings(context):
 
 def enabled(context):
     settings = _settings(context)
-    return bool(settings and getattr(settings, "viewport_guides", True))
+    return bool(settings and (getattr(settings, "viewport_guides", True) or
+                             (_STATE.owner == "DRAW_PROFILE" and _modal_active_here(context))))
 
 
 def format_length(context, value):
@@ -253,6 +255,7 @@ def clear_modal(owner=None):
     _STATE.preview_endpoints = []
     _STATE.anchor_index = 0
     _DIM_HIT_RECTS.clear()
+    _HUD_RECTS.clear()
     tag_redraw_all()
 
 
@@ -289,6 +292,11 @@ def hit_test_dimension(context, x, y, *, area_ptr=0, region_ptr=0):
         if x0 <= px <= x1 and y0 <= py <= y1:
             return field_id
     return ""
+
+
+def hit_test_hud(x,y,*,area_ptr,region_ptr):
+    rect = _HUD_RECTS.get((int(area_ptr),int(region_ptr)))
+    return bool(rect and rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3])
 
 
 def _selected_semantic_target(context):
@@ -538,6 +546,7 @@ def _draw_hud_rows(context, rows):
     """
     key = _view_key(context)
     _DIM_HIT_RECTS[key] = {}
+    _HUD_RECTS.pop(key,None)
     if not rows:
         return
     left, right, bottom = _hud_available(context)
@@ -570,6 +579,7 @@ def _draw_hud_rows(context, rows):
             max_w = max(max_w,w)
             prepared.append((text,color,field_id,prefix,size,w,h))
         width = min(available_w, max(185.0*scale,max_w+2*pad))
+        _HUD_RECTS[key] = (left,bottom,left+width,bottom+height)
         _rectangle(left,bottom,left+width,bottom+height,_COLOR_PANEL)
         _rectangle(left,bottom+height-2*scale,left+width,bottom+height,_COLOR_PREVIEW)
         x = left+pad
@@ -655,6 +665,7 @@ def _draw_2d():
             _draw_selected_semantic_hud(context,selected)
         else:
             _DIM_HIT_RECTS.pop(_view_key(context),None)
+            _HUD_RECTS.pop(_view_key(context),None)
     except Exception as exc:
         print(f"[Curve Profile Creator] viewport 2D overlay warning: {exc}")
     finally:
@@ -688,6 +699,7 @@ def remove_handlers():
             pass
         _HANDLER_2D = None
     _DIM_HIT_RECTS.clear()
+    _HUD_RECTS.clear()
     tag_redraw_all()
 
 
