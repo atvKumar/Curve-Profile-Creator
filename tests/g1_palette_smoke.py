@@ -16,7 +16,10 @@ assert len(matches) == 1, f"Enable exactly one CPC extension: {matches}"
 palette = importlib.import_module(matches[0] + ".component_palette")
 settings = bpy.context.scene.cpc_settings
 
-assert len(palette.CATALOGUE) == 20
+assert len(palette.CATALOGUE) == 20  # Includes legacy Simple Scotia.
+assert len(palette.VISIBLE_CATALOGUE) == 19
+assert 'SIMPLE_SCOTIA' not in {item[1] for item in palette.VISIBLE_CATALOGUE}
+assert palette.entry('SIMPLE_SCOTIA') is not None
 assert len({item[1] for item in palette.CATALOGUE}) == 20
 failures = []
 for group, ident, label, _ in palette.CATALOGUE:

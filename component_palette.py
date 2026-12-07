@@ -20,6 +20,10 @@ CATALOGUE = tuple(
 )
 _BY_ID = {entry[1]: entry for entry in CATALOGUE}
 
+# Retain all legacy IDs for existing scenes and recipes; hide redundant tools
+# from new component selection until the G5 migration is implemented.
+VISIBLE_CATALOGUE = tuple(item for item in CATALOGUE if item[1] != 'SIMPLE_SCOTIA')
+
 
 def entry(component_id):
     return _BY_ID.get(component_id)
