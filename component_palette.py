@@ -4,6 +4,10 @@ The catalogue is read from the legacy enums. This is a presentation adapter,
 not the future authoritative component model. No geometry or recipe changes.
 """
 import math
+import struct
+import tempfile
+import zlib
+from pathlib import Path
 
 import bpy.utils.previews
 
@@ -12,6 +16,7 @@ from .properties import PARAMETRIC_PART_ITEMS
 
 _SIZE = 64
 _previews = None
+_icon_directory = None
 
 CATALOGUE = tuple(
     (group, ident, label, description)
@@ -122,7 +127,7 @@ def rasterize(chains, size=_SIZE):
                     alpha[idx] = max(alpha[idx], coverage)
     pixels = []
     for a in alpha:
-        pixels.extend((0.94, 0.94, 0.94, a))
+        pixels.extend((0.94 * a, 0.94 * a, 0.94 * a, a))
     return pixels
 
 
@@ -133,22 +138,47 @@ def icon_id(component_id):
     return preview.icon_id if preview is not None else 0
 
 
+def _write_icon_png(path, pixels, size=_SIZE):
+    """Load through Blender's proven file-based preview path.
+
+    Composite onto a dark opaque tile; do not depend on preview alpha
+    handling or the RNA icon_pixels_float assignment. PNG rows run top-down.
+    """
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff))
+
+    rows = bytearray()
+    for y in reversed(range(size)):
+        rows.append(0)
+        for x in range(size):
+            i = (y * size + x) * 4
+            a = pixels[i + 3]
+            # rasterize() returns premultiplied foreground RGB.
+            shade = round(255 * (pixels[i] + 0.13 * (1.0 - a)))
+            rows.extend((shade, shade, shade, 255))
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(bytes(rows)))
+           + chunk(b"IEND", b""))
+    Path(path).write_bytes(png)
+
+
 def register():
-    global _previews
+    global _previews, _icon_directory
     unregister()
     try:
         _previews = bpy.utils.previews.new()
+        _icon_directory = tempfile.TemporaryDirectory(prefix="cpc_palette_")
     except Exception as exc:
         print(f"[CPC] Component previews unavailable: {exc}")
         return
     for _, ident, _, _ in CATALOGUE:
         try:
             pixels = rasterize(default_chains(ident))
-            preview = _previews.new(ident)
-            preview.icon_size = (_SIZE, _SIZE)
-            preview.icon_pixels_float = pixels
-            preview.image_size = (_SIZE, _SIZE)
-            preview.image_pixels_float = pixels
+            path = Path(_icon_directory.name) / (ident + ".png")
+            _write_icon_png(path, pixels)
+            _previews.load(ident, str(path), 'IMAGE')
         except Exception as exc:
             if ident in _previews:
                 del _previews[ident]
@@ -156,7 +186,10 @@ def register():
 
 
 def unregister():
-    global _previews
+    global _previews, _icon_directory
     if _previews is not None:
         bpy.utils.previews.remove(_previews)
         _previews = None
+    if _icon_directory is not None:
+        _icon_directory.cleanup()
+        _icon_directory = None
