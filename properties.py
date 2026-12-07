@@ -947,6 +947,7 @@ class CPC_PG_Settings(PropertyGroup):
     arch_tread2: FloatProperty(name="Tread 2", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_rise2: FloatProperty(name="Rise 2", default=0.015, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_equal_steps: BoolProperty(name="Equal Steps", default=True)
+    arch_shape_mode: EnumProperty(name="Shape",items=PARAMETRIC_SHAPE_ITEMS,default='CIRCLE')
     arch_start_enabled: BoolProperty(name="Start Extension", default=False)
     arch_end_enabled: BoolProperty(name="End Extension", default=False)
     arch_step_count: IntProperty(name="Step Count", default=2, min=1, max=64)
@@ -1434,6 +1435,7 @@ def register():
     bpy.types.Object.cpc_arch_tread2 = FloatProperty(name="Tread 2", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_rise2 = FloatProperty(name="Rise 2", default=0.015, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_equal_steps = BoolProperty(name="Equal Steps", default=True, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_shape_mode = EnumProperty(name="Shape",items=PARAMETRIC_SHAPE_ITEMS,default='CIRCLE',update=_update_arch_component)
     bpy.types.Object.cpc_arch_start_enabled = BoolProperty(name="Start Extension", default=False, update=_update_arch_component)
     bpy.types.Object.cpc_arch_end_enabled = BoolProperty(name="End Extension", default=False, update=_update_arch_component)
     bpy.types.Object.cpc_arch_step_count = IntProperty(name="Step Count", default=2, min=1, max=64, update=_update_arch_component)
@@ -1469,6 +1471,7 @@ def unregister():
     for attr in (
         "cpc_part_rotation",
         "cpc_arch_equal_steps",
+        "cpc_arch_shape_mode",
         "cpc_arch_start_enabled",
         "cpc_arch_end_enabled",
         "cpc_arch_step_count",

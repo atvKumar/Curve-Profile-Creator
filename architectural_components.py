@@ -17,6 +17,7 @@ def scene_parameters(settings, component_id=None):
         )
     return architectural_recipes.normalize_parameters(component_id, {
         "width": settings.arch_width,
+        "shape_mode": settings.arch_shape_mode,
         "height": settings.arch_height,
         "fullness": settings.arch_fullness,
         "arc_construction_mode": settings.arch_arc_construction_mode,
@@ -212,6 +213,7 @@ def instance_parts(obj_or_instance):
 def _params_from_controller(controller):
     return architectural_recipes.normalize_parameters(str(controller.get("cpc_arch_component_id", "")), {
         "width": controller.cpc_arch_width,
+        "shape_mode": controller.cpc_arch_shape_mode,
         "height": controller.cpc_arch_height,
         "fullness": controller.cpc_arch_fullness,
         "arc_construction_mode": controller.cpc_arch_arc_construction_mode,
@@ -277,6 +279,7 @@ def _set_controller_rna(controller, params):
         controller.cpc_arch_rise2 = float(params["rise2"])
         controller.cpc_arch_equal_steps = bool(params["equal_steps"])
         if "path_kind" in params:
+            controller.cpc_arch_shape_mode = str(params.get("shape_mode","ELLIPSE"))
             for key in semantic_paths.KEYS:
                 setattr(controller,"cpc_arch_"+key,params[key])
         if "scotia_mode" in params:

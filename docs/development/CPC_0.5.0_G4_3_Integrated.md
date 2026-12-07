@@ -48,3 +48,8 @@ all Step/Bead modes, unequal steps, resize, signed transforms, anchor,
 external junctions, Commit/Reopen/Recommit, Cancel, Save New/Load,
 legacy packed and native curve recipes. G3 and sweep regressions.
 Blender runtime and legacy fixture regression remain unexecuted.
+
+Consolidated quarter/half-round cores retain Circle/Ellipse selection in
+Fullness mode. G/B also enables the selected extension when it was off.
+The legacy directional test exercises only legacy packed IDs; the new
+single-object topology has its own integrated regression suite.

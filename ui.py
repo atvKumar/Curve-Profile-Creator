@@ -161,6 +161,8 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
 
     if component_id in arc_depth_components:
         prop("arc_construction_mode", "Construction")
+        if component_id in semantic_paths.CORES and getattr(owner,prefix+"arc_construction_mode")=="FULLNESS":
+            prop("shape_mode","Shape")
         if getattr(owner, prefix + "arc_construction_mode") == 'ARC_DEPTH':
             row = layout.row(align=True)
             row.prop(owner, prefix + "width", text="Chord")

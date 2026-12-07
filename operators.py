@@ -458,132 +458,137 @@ def _restore_recipe_parts(context, profile, *, placement_matrix=None):
     existing=list(_builder_parts(context.scene,include_preview=True,owner_profile_id=profile_id))
     staged=[]
     restored = []
-    for record in sorted(records, key=lambda item: int(item.get("sequence", 0))):
-        component_id = str(record.get("id", "")).strip() or f"cpc-{uuid.uuid4()}"
-        component_type = str(record.get("component_type", "") or "").strip().upper()
-        custom_spec = record.get("custom_bezier") if isinstance(record.get("custom_bezier"), dict) else None
-        primitive_id = str(record.get("primitive_id", "") or "").strip()
+    try:
+        for record in sorted(records, key=lambda item: int(item.get("sequence", 0))):
+            component_id = str(record.get("id", "")).strip() or f"cpc-{uuid.uuid4()}"
+            component_type = str(record.get("component_type", "") or "").strip().upper()
+            custom_spec = record.get("custom_bezier") if isinstance(record.get("custom_bezier"), dict) else None
+            primitive_id = str(record.get("primitive_id", "") or "").strip()
 
- 
-        if component_type == "CUSTOM_BEZIER" or custom_spec is not None:
+
+            if component_type == "CUSTOM_BEZIER" or custom_spec is not None:
+                try:
+                    obj = geometry.create_custom_bezier_part(
+                        str(record.get("name", "Custom Bezier")),
+                        custom_spec or {},
+                        coll,
+                    )
+                except Exception as exc:
+                    warnings.append(f"Could not restore custom Bézier '{record.get('name', component_id)}': {exc}")
+                    continue
+            else:
+                if not primitive_id:
+                    warnings.append(f"Recipe record '{record.get('name', component_id)}' has no primitive_id")
+                    continue
+                params = record.get("parameters", {})
+                if not isinstance(params, dict):
+                    params = {}
+                try:
+                    obj = primitives.create_object(
+                        primitive_id,
+                        float(params.get("width", 0.05)),
+                        float(params.get("height", 0.025)),
+                        shape_mode=str(params.get("shape_mode", "CIRCLE")),
+                        bias=float(params.get("bias", 0.5)),
+                        fullness=float(params.get("fullness", 1.0)),
+                        concave_fullness=float(params.get("concave_fullness", 1.0)),
+                        convex_fullness=float(params.get("convex_fullness", 1.0)),
+                        arc_construction_mode=str(params.get("arc_construction_mode", "ARC_DEPTH")),
+                        scotia_options=params,
+                        arc_depth=float(params.get(
+                            "arc_depth",
+                            primitive_geometry.default_arc_depth_for_primitive(
+                                primitive_id, float(params.get("width", 0.05))
+                            ),
+                        )),
+                    )
+                except Exception as exc:
+                    warnings.append(f"Could not restore {primitive_id}: {exc}")
+                    continue
+                library.relink_object(obj, coll)
+
+            staged.append(obj)
+            obj["cpc_restore_requested_name"] = str(record.get("name",obj.name))
+            obj["cpc_part"] = True
+            obj["cpc_preview"] = False
+            obj["cpc_component_id"] = component_id
+            obj["cpc_owner_profile_id"] = profile_id
+            obj.pop("cpc_build_session_id", None)
+
+            role = str(record.get("role", "") or "").strip()
+            if role:
+                obj["cpc_role"] = role
+            else:
+                obj.pop("cpc_role", None)
+
+            arch_record = record.get("architectural_component") if isinstance(record.get("architectural_component"), dict) else None
+            if arch_record and arch_record.get("instance_id"):
+                obj["cpc_arch_component"] = True
+                obj["cpc_arch_component_id"] = str(arch_record.get("component_id", ""))
+                obj["cpc_arch_component_name"] = str(arch_record.get("component_name", ""))
+                saved_group = str(arch_record.get("component_group", "") or "")
+                obj["cpc_component_group"] = saved_group or architectural_recipes.component_group(obj["cpc_arch_component_id"])
+                obj["cpc_arch_instance_id"] = str(arch_record.get("instance_id"))
+                obj["cpc_arch_part_index"] = int(arch_record.get("part_index", 0))
+                obj["cpc_arch_controller"] = bool(arch_record.get("controller", False))
+                if obj["cpc_arch_controller"]:
+                    obj["cpc_arch_anchor_index"] = 1 if int(arch_record.get("anchor_index", 0)) else 0
+                    arch_params = record.get("parameters") if arch_record.get("parameter_source")=="COMPONENT" else arch_record.get("parameters")
+                    if isinstance(arch_params, dict):
+                        obj["cpc_arch_parameters"] = json.dumps(arch_params, sort_keys=True)
+            else:
+                for key in (
+                    "cpc_arch_component", "cpc_arch_component_id", "cpc_arch_component_name",
+                    "cpc_arch_instance_id", "cpc_arch_part_index", "cpc_arch_controller",
+                    "cpc_arch_anchor_index", "cpc_arch_parameters", "cpc_component_group",
+                ):
+                    obj.pop(key, None)
+
+            obj["cpc_seq"] = int(record.get("sequence", len(restored) + 1))
+            obj["cpc_anchor_index"] = 1 if int(record.get("anchor_index", 0)) else 0
+            rotation_offset = float(record.get("part_rotation", 0.0) or 0.0)
+            obj["_cpc_part_transform_initializing"] = True
             try:
-                obj = geometry.create_custom_bezier_part(
-                    str(record.get("name", "Custom Bezier")),
-                    custom_spec or {},
-                    coll,
-                )
-            except Exception as exc:
-                warnings.append(f"Could not restore custom Bézier '{record.get('name', component_id)}': {exc}")
-                continue
-        else:
-            if not primitive_id:
-                warnings.append(f"Recipe record '{record.get('name', component_id)}' has no primitive_id")
-                continue
-            params = record.get("parameters", {})
-            if not isinstance(params, dict):
-                params = {}
+                obj.cpc_part_rotation = rotation_offset
+                obj["cpc_part_rotation_applied"] = rotation_offset
+                obj["cpc_part_rotation_saved"] = rotation_offset
+            finally:
+                obj["_cpc_part_transform_initializing"] = False
+
+            junction_record = record.get("junctions") if isinstance(record.get("junctions"), dict) else {}
+            junctions.set_endpoint_id(obj, 0, junction_record.get("start", ""))
+            junctions.set_endpoint_id(obj, 1, junction_record.get("end", ""))
+            junctions.clear_hosted_attachment(obj, 0)
+            junctions.clear_hosted_attachment(obj, 1)
+            hosted_record = record.get("hosted_attachments") if isinstance(record.get("hosted_attachments"), dict) else {}
+            for endpoint, key in ((0, "start"), (1, "end")):
+                attachment = hosted_record.get(key)
+                if isinstance(attachment, dict):
+                    junctions.set_hosted_record(obj, endpoint, attachment)
+
             try:
-                obj = primitives.create_object(
-                    primitive_id,
-                    float(params.get("width", 0.05)),
-                    float(params.get("height", 0.025)),
-                    shape_mode=str(params.get("shape_mode", "CIRCLE")),
-                    bias=float(params.get("bias", 0.5)),
-                    fullness=float(params.get("fullness", 1.0)),
-                    concave_fullness=float(params.get("concave_fullness", 1.0)),
-                    convex_fullness=float(params.get("convex_fullness", 1.0)),
-                    arc_construction_mode=str(params.get("arc_construction_mode", "ARC_DEPTH")),
-                    scotia_options=params,
-                    arc_depth=float(params.get(
-                        "arc_depth",
-                        primitive_geometry.default_arc_depth_for_primitive(
-                            primitive_id, float(params.get("width", 0.05))
-                        ),
-                    )),
-                )
+                matrix = profile_transforms.recipe_record_world_matrix(record, placement)
+                if matrix is None:
+                    raise profile_transforms.ProfileTransformError("recipe record has no matrix_profile")
+                obj.matrix_world = matrix
             except Exception as exc:
-                warnings.append(f"Could not restore {primitive_id}: {exc}")
-                continue
-            library.relink_object(obj, coll)
+                warnings.append(f"Could not restore transform for {obj.name}: {exc}")
 
-        staged.append(obj)
-        obj.name = str(record.get("name", obj.name))
-        obj["cpc_part"] = True
-        obj["cpc_preview"] = False
-        obj["cpc_component_id"] = component_id
-        obj["cpc_owner_profile_id"] = profile_id
-        obj.pop("cpc_build_session_id", None)
+            obj.hide_set(False)
+            obj.hide_render = False
+            obj.show_in_front = True
+            restored.append(obj)
 
-        role = str(record.get("role", "") or "").strip()
-        if role:
-            obj["cpc_role"] = role
-        else:
-            obj.pop("cpc_role", None)
-
-        arch_record = record.get("architectural_component") if isinstance(record.get("architectural_component"), dict) else None
-        if arch_record and arch_record.get("instance_id"):
-            obj["cpc_arch_component"] = True
-            obj["cpc_arch_component_id"] = str(arch_record.get("component_id", ""))
-            obj["cpc_arch_component_name"] = str(arch_record.get("component_name", ""))
-            saved_group = str(arch_record.get("component_group", "") or "")
-            obj["cpc_component_group"] = saved_group or architectural_recipes.component_group(obj["cpc_arch_component_id"])
-            obj["cpc_arch_instance_id"] = str(arch_record.get("instance_id"))
-            obj["cpc_arch_part_index"] = int(arch_record.get("part_index", 0))
-            obj["cpc_arch_controller"] = bool(arch_record.get("controller", False))
-            if obj["cpc_arch_controller"]:
-                obj["cpc_arch_anchor_index"] = 1 if int(arch_record.get("anchor_index", 0)) else 0
-                arch_params = record.get("parameters") if arch_record.get("parameter_source")=="COMPONENT" else arch_record.get("parameters")
-                if isinstance(arch_params, dict):
-                    obj["cpc_arch_parameters"] = json.dumps(arch_params, sort_keys=True)
-        else:
-            for key in (
-                "cpc_arch_component", "cpc_arch_component_id", "cpc_arch_component_name",
-                "cpc_arch_instance_id", "cpc_arch_part_index", "cpc_arch_controller",
-                "cpc_arch_anchor_index", "cpc_arch_parameters", "cpc_component_group",
-            ):
-                obj.pop(key, None)
-
-        obj["cpc_seq"] = int(record.get("sequence", len(restored) + 1))
-        obj["cpc_anchor_index"] = 1 if int(record.get("anchor_index", 0)) else 0
-        rotation_offset = float(record.get("part_rotation", 0.0) or 0.0)
-        obj["_cpc_part_transform_initializing"] = True
-        try:
-            obj.cpc_part_rotation = rotation_offset
-            obj["cpc_part_rotation_applied"] = rotation_offset
-            obj["cpc_part_rotation_saved"] = rotation_offset
-        finally:
-            obj["_cpc_part_transform_initializing"] = False
-
-        junction_record = record.get("junctions") if isinstance(record.get("junctions"), dict) else {}
-        junctions.set_endpoint_id(obj, 0, junction_record.get("start", ""))
-        junctions.set_endpoint_id(obj, 1, junction_record.get("end", ""))
-        junctions.clear_hosted_attachment(obj, 0)
-        junctions.clear_hosted_attachment(obj, 1)
-        hosted_record = record.get("hosted_attachments") if isinstance(record.get("hosted_attachments"), dict) else {}
-        for endpoint, key in ((0, "start"), (1, "end")):
-            attachment = hosted_record.get(key)
-            if isinstance(attachment, dict):
-                junctions.set_hosted_record(obj, endpoint, attachment)
-
-        try:
-            matrix = profile_transforms.recipe_record_world_matrix(record, placement)
-            if matrix is None:
-                raise profile_transforms.ProfileTransformError("recipe record has no matrix_profile")
-            obj.matrix_world = matrix
-        except Exception as exc:
-            warnings.append(f"Could not restore transform for {obj.name}: {exc}")
-
-        obj.hide_set(False)
-        obj.hide_render = False
-        obj.show_in_front = True
-        restored.append(obj)
-
+    except Exception as exc:
+        warnings.append(f"Could not stage recipe: {exc}")
     if warnings or len(restored)!=len(records):
         for obj in staged:
             _remove_part_object(obj)
         return [], warnings or ["Incomplete recipe; previous working parts retained"]
     for obj in existing:
         _remove_part_object(obj)
+    for obj in restored:
+        obj.name = str(obj.pop("cpc_restore_requested_name",obj.name))
     architectural_components.restore_loaded_instances(restored)
     return restored, []
 
@@ -1464,8 +1469,8 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
             return None
         try:
             depth = float(self._arch_params.get(depth_desc.field, 0.006))
-            if self._component_id in {'CYMA_RECTA_FILLETS', 'CYMA_REVERSA_FILLETS'}:
-                orientation = "RECTA" if self._component_id == 'CYMA_RECTA_FILLETS' else "REVERSA"
+            if self._component_id in {'CYMA_RECTA_FILLETS', 'CYMA_REVERSA_FILLETS','CYMA_RECTA_PROFILE','CYMA_REVERSA_PROFILE'}:
+                orientation = "RECTA" if self._component_id in {'CYMA_RECTA_FILLETS','CYMA_RECTA_PROFILE'} else "REVERSA"
                 solution = compound_geometry.solve_cyma_from_primary_depth(
                     float(self._arch_params.get("width", 0.03)),
                     float(self._arch_params.get("height", 0.03)),
@@ -1699,6 +1704,8 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
                 self._arch_params["equal_fillets"] = not self._arch_params.get("equal_fillets",True)
             else:
                 key = "start_direction" if event.type == 'G' else "end_direction"
+                if self._component_id in semantic_paths.CORES:
+                    self._arch_params["start_enabled" if event.type=="G" else "end_enabled"]=True
                 self._arch_params[key] = architectural_recipes.cycle_extension_direction(
                     self._arch_params.get(key,"TANGENT"), reverse=bool(event.shift))
             self._arch_params = architectural_recipes.normalize_parameters(self._component_id,self._arch_params)
