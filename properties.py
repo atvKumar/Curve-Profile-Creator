@@ -685,6 +685,17 @@ def _update_library_preference(self, context):
 class CPC_AddonPreferences(AddonPreferences):
     bl_idname = __package__
 
+    ui_tab: EnumProperty(
+        name="CPC Workspace",
+        description="Choose the visible CPC workflow",
+        items=(
+            ('BUILD', "Build", "Create and edit profiles"),
+            ('LIBRARY', "Library", "Browse and save profiles"),
+            ('SWEEP', "Sweep", "Apply a profile using Blender's native sweep"),
+        ),
+        default='BUILD',
+    )
+
     user_profile_library_path: StringProperty(
         name="User Profile Library",
         description="Persistent CPC User Profile library folder; blank uses Blender extension user storage",
@@ -702,6 +713,17 @@ class CPC_AddonPreferences(AddonPreferences):
 
 
 class CPC_PG_Settings(PropertyGroup):
+    ui_tab: EnumProperty(
+        name="CPC Workspace",
+        description="Choose the visible CPC workflow",
+        items=(
+            ('BUILD', "Build", "Create and edit profiles"),
+            ('LIBRARY', "Library", "Browse and save profiles"),
+            ('SWEEP', "Sweep", "Apply a profile using Blender's native sweep"),
+        ),
+        default='BUILD',
+    )
+
     viewport_guides: BoolProperty(
         name="Viewport Guides",
         description="Show CPC transient anchor, HUD and snap-intent overlays in the 3D Viewport",
