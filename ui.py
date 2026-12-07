@@ -227,7 +227,8 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
             row = layout.row(align=True)
             row.prop(owner, prefix+"scotia_start_tension", text="Start Tension")
             row.prop(owner, prefix+"scotia_end_tension", text="End Tension")
-            layout.label(text="C2 spline • 2 XY control points")
+            layout.label(text="C2 spline • D: P1/P2 X • F: P1/P2 Y")
+            layout.label(text="L: Start/End Tension")
             if prefix == "cpc_arch_":
                 try:
                     import json

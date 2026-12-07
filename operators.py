@@ -113,12 +113,21 @@ def _placement_overlay_owner(op):
 def _placement_overlay_lines(op, context):
     lines = []
     dimension_mode = getattr(op, "_dimension_mode", None)
+    if getattr(op, "_component_id", "") == "CLASSICAL_SCOTIA":
+        try:
+            parts = getattr(op,"_parts",None) or []
+            warning = json.loads(parts[0].get("cpc_parameters","{}")).get("scotia_warning","") if parts else ""
+            if warning:
+                lines.append("Shape warning • "+warning)
+        except Exception:
+            pass
     if dimension_mode:
         try:
             descriptor = op._placement_parameter_descriptor(dimension_mode)
             label = descriptor.label if descriptor else "Dimension"
             value = op._get_placement_dimension(dimension_mode)
-            lines.append(f"{label}  {viewport_overlay.format_length(context, value)}")
+            shown = f"{value:.3f}×" if descriptor and descriptor.semantic == "FACTOR" else viewport_overlay.format_length(context, value)
+            lines.append(f"{label}  {shown}")
             if descriptor and descriptor.semantic == "ARC_DEPTH":
                 radius = op._placement_arc_radius()
                 if radius is not None:
@@ -1023,6 +1032,8 @@ class CPC_OT_PlacePart(Operator):
         self._dimension_last_mouse_x = event.mouse_region_x
         self._dimension_raw_delta = 0.0
         self._dimension_start_value = self._get_placement_dimension(mode)
+        self._scotia_dimension_baseline = (dict(self._arch_params)
+            if getattr(self, "_arch_params", None) and self._arch_params.get("scotia_mode") == "OPTICAL" else None)
         self._dimension_numeric = ""
         self._dimension_target = self._current_target.copy()
         self._dimension_outward = self._current_outward.copy() if self._current_outward is not None else None
@@ -1043,6 +1054,8 @@ class CPC_OT_PlacePart(Operator):
         self._dimension_last_mouse_x = event.mouse_region_x
         self._dimension_raw_delta = 0.0
         self._dimension_start_value = self._get_placement_dimension(self._dimension_mode)
+        self._scotia_dimension_baseline = (dict(self._arch_params)
+            if getattr(self, "_arch_params", None) and self._arch_params.get("scotia_mode") == "OPTICAL" else None)
         self._dimension_numeric = ""
         _sync_placement_overlay(self, context, event)
         return True
@@ -1055,8 +1068,9 @@ class CPC_OT_PlacePart(Operator):
         suffix = f" | Typed {typed}" if typed else ""
         siblings = placement_parameters.by_hotkey_all(self._placement_parameter_map(), self._dimension_mode)
         cycle_hint = f"  {self._dimension_mode}: Next member" if len(siblings) > 1 else ""
+        shown = f"{value:.3f}×" if descriptor and descriptor.semantic == "FACTOR" else viewport_overlay.format_length(context, value)
         context.workspace.status_text_set(
-            f"Adjust {label} | Mouse: Adjust  Shift: Fine{cycle_hint}  Type exact unit value  LMB/Enter: Accept  RMB/Esc: Cancel | Value {viewport_overlay.format_length(context, value)}{suffix}"
+            f"Adjust {label} | Mouse: Adjust  Shift: Fine{cycle_hint}  Type exact value  LMB/Enter: Accept  RMB/Esc: Cancel | Value {shown}{suffix}"
         )
 
     def _apply_dimension_from_mouse(self, context, event):
@@ -1064,7 +1078,12 @@ class CPC_OT_PlacePart(Operator):
         self._dimension_last_mouse_x = event.mouse_region_x
         sensitivity = 0.01 * (0.2 if event.shift else 1.0)
         self._dimension_raw_delta += dx * sensitivity
-        value = self._dimension_start_value * math.exp(self._dimension_raw_delta)
+        descriptor = self._placement_parameter_descriptor(self._dimension_mode)
+        if descriptor and descriptor.semantic == "SIGNED_LENGTH":
+            scale = max(abs(self._dimension_start_value), float(self._arch_params["height"])*.1)
+            value = self._dimension_start_value + scale*self._dimension_raw_delta
+        else:
+            value = self._dimension_start_value * math.exp(self._dimension_raw_delta)
         self._set_placement_dimension(context, self._dimension_mode, value)
 
     def _dimension_modal(self, context, event):
@@ -1079,9 +1098,13 @@ class CPC_OT_PlacePart(Operator):
                 typed = str(getattr(self, "_dimension_numeric", "") or "").strip()
                 if typed:
                     try:
-                        value = interaction_units.parse_length(
-                            context, typed, reference_value=self._get_placement_dimension(self._dimension_mode)
-                        )
+                        descriptor = self._placement_parameter_descriptor(self._dimension_mode)
+                        if descriptor and descriptor.semantic == "FACTOR":
+                            value = semantic_gestures.parse_positive_factor(typed)
+                        else:
+                            value = interaction_units.parse_length(
+                                context, typed, reference_value=self._get_placement_dimension(self._dimension_mode)
+                            )
                         self._set_placement_dimension(context, self._dimension_mode, value)
                     except Exception as exc:
                         self.report({'WARNING'}, f"Invalid dimension: {exc}")
@@ -1090,7 +1113,10 @@ class CPC_OT_PlacePart(Operator):
                 if self._cycle_dimension_descriptor(context, event):
                     return {'RUNNING_MODAL'}
             if event.type in {'ESC', 'RIGHTMOUSE'}:
+                if getattr(self, "_scotia_dimension_baseline", None) is not None:
+                    self._arch_params = dict(self._scotia_dimension_baseline)
                 self._set_placement_dimension(context, self._dimension_mode, self._dimension_start_value)
+                self._scotia_dimension_baseline = None
                 self._dimension_mode = None
                 self._dimension_field = ""
                 self._dimension_numeric = ""
@@ -1115,14 +1141,19 @@ class CPC_OT_PlacePart(Operator):
                 typed = str(getattr(self, "_dimension_numeric", "") or "").strip()
                 if typed:
                     try:
-                        value = interaction_units.parse_length(
-                            context, typed, reference_value=self._get_placement_dimension(self._dimension_mode)
-                        )
+                        descriptor = self._placement_parameter_descriptor(self._dimension_mode)
+                        if descriptor and descriptor.semantic == "FACTOR":
+                            value = semantic_gestures.parse_positive_factor(typed)
+                        else:
+                            value = interaction_units.parse_length(
+                                context, typed, reference_value=self._get_placement_dimension(self._dimension_mode)
+                            )
                         self._set_placement_dimension(context, self._dimension_mode, value)
                     except Exception as exc:
                         self.report({'WARNING'}, f"Invalid dimension: {exc}")
                         _sync_placement_overlay(self, context, event)
                         return {'RUNNING_MODAL'}
+                self._scotia_dimension_baseline = None
                 self._dimension_mode = None
                 self._dimension_field = ""
                 self._dimension_numeric = ""
@@ -1131,6 +1162,7 @@ class CPC_OT_PlacePart(Operator):
                 _sync_placement_overlay(self, context, event)
                 return {'RUNNING_MODAL'}
             if event.type == 'LEFTMOUSE':
+                self._scotia_dimension_baseline = None
                 self._dimension_mode = None
                 self._dimension_field = ""
                 self._dimension_numeric = ""
@@ -1408,7 +1440,17 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
         descriptor = self._placement_parameter_descriptor(mode)
         if descriptor is None:
             return
-        self._arch_params[descriptor.field] = max(float(value), 1.0e-6)
+        value = float(value)
+        if not math.isfinite(value):
+            raise ValueError("Enter a finite dimension")
+        baseline = getattr(self, "_scotia_dimension_baseline", None)
+        if baseline is not None:
+            self._arch_params = dict(baseline)
+        if descriptor.semantic != "SIGNED_LENGTH":
+            value = max(value,1e-6)
+        if descriptor.field == "scotia_p2_y":
+            value = max(value, self._arch_params["scotia_p1_y"] + max(self._arch_params["height"]*1e-5,1e-9))
+        self._arch_params[descriptor.field] = value
         self._arch_params = architectural_recipes.normalize_parameters(self._component_id, self._arch_params)
         self._local_matrices = architectural_components.refresh_preview(
             self._obj, self._parts, self._component_id, self._arch_params
@@ -1442,6 +1484,7 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
             if str(getattr(settings, "construction_kind", "ARCH")) == "CONSTRUCTED"
             else settings.arch_component
         )
+        self._scotia_dimension_baseline = None
         self._arch_params = architectural_components.scene_parameters(settings, self._component_id)
         try:
             proxy, parts, local_matrices, instance_id = architectural_components.create_preview(
@@ -1822,7 +1865,7 @@ class CPC_OT_ViewportDimensionEdit(Operator):
             viewport_overlay.update_dimension_edit(message=f"Error • Enter a value for {field.label}")
             return False
         try:
-            if field.kind == "LENGTH":
+            if field.kind in {"LENGTH", "SIGNED_LENGTH"}:
                 value = interaction_units.parse_length(
                     context,
                     self._input_text,

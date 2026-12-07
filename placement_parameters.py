@@ -129,12 +129,20 @@ def architectural_parameters(component_id: str, values: Mapping | None = None):
         )
 
     if component_id == "CLASSICAL_SCOTIA":
-        # Projection + Height uniquely derive the two circular quarter-radii.
-        # Fullness mode preserves the same endpoints/tangent framework.
-        return (
+        items = [
             PlacementParameter("W", "width", "Projection", "WIDTH_OR_CHORD"),
             PlacementParameter("H", "height", "Height", "HEIGHT_OR_RISE"),
-        )
+        ]
+        if values.get("scotia_mode") == "OPTICAL":
+            items.extend((
+                PlacementParameter("D", "scotia_p1_x", "P1 X", "SIGNED_LENGTH"),
+                PlacementParameter("D", "scotia_p2_x", "P2 X", "SIGNED_LENGTH"),
+                PlacementParameter("F", "scotia_p1_y", "P1 Y", "POINT_Y"),
+                PlacementParameter("F", "scotia_p2_y", "P2 Y", "POINT_Y"),
+                PlacementParameter("L", "scotia_start_tension", "Start Tension", "FACTOR"),
+                PlacementParameter("L", "scotia_end_tension", "End Tension", "FACTOR"),
+            ))
+        return _ordered(items)
 
     if component_id == "CHAMFER":
         return (

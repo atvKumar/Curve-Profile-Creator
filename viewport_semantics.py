@@ -159,6 +159,20 @@ def _architectural_fields(selected, controller):
             _field("arch_width", "Projection", controller, "cpc_arch_width"),
             _field("arch_height", "Height", controller, "cpc_arch_height"),
         ])
+        if getattr(controller, "cpc_arch_scotia_mode", "CLASSICAL") == "OPTICAL":
+            for point in ("p1", "p2"):
+                fields.extend([
+                    _field("scotia_"+point+"_x", point.upper()+" X", controller,
+                           "cpc_arch_scotia_"+point+"_x", kind="SIGNED_LENGTH"),
+                    _field("scotia_"+point+"_y", point.upper()+" Y", controller,
+                           "cpc_arch_scotia_"+point+"_y"),
+                ])
+            fields.extend([
+                _field("scotia_start_tension", "Start Tension", controller,
+                       "cpc_arch_scotia_start_tension", kind="FACTOR"),
+                _field("scotia_end_tension", "End Tension", controller,
+                       "cpc_arch_scotia_end_tension", kind="FACTOR"),
+            ])
 
     if component_id == 'CHAMFER':
         fields.extend([
@@ -271,6 +285,8 @@ def resolve_scrub_value(
     kind = str(field_kind or "")
     start = float(start_value)
     dx = float(total_dx)
+    if kind == "SIGNED_LENGTH":
+        return start + dx * max(abs(start), .001) * .01 * (.1 if shift else 1.0)
     if kind == "LENGTH":
         sensitivity = 0.01 * (0.1 if shift else 1.0)
         return max(start * math.exp(dx * sensitivity), 1.0e-6)
@@ -492,7 +508,16 @@ def capture_edit_state(obj, field_id):
             "value": field.value,
         }
 
-    if field.kind == "LENGTH":
+    if (field.field_id.startswith("scotia_") or field.field_id in {"arch_width","arch_height"}) and getattr(field.owner, "cpc_arch_scotia_mode", "") == "OPTICAL" and field.owner.get("cpc_arch_component_id") == "CLASSICAL_SCOTIA":
+        return {
+            "kind": "SCOTIA_VALUE",
+            "field_id": field.field_id,
+            "controller": field.owner,
+            "params": architectural_components.controller_parameters(field.owner),
+            "value": field.value,
+        }
+
+    if field.kind in {"LENGTH", "SIGNED_LENGTH"}:
         return {
             "kind": "DIRECT_VALUE",
             "field_id": field.field_id,
@@ -542,6 +567,21 @@ def apply_edit_value(obj, field_id, value, state, context=None):
             _set_neutral_scale(uniform_resize_scope(obj))
         return bool(applied)
 
+    if kind == "SCOTIA_VALUE":
+        field = field_by_id(obj, field_id)
+        if field is None:
+            raise ValueError("Scotia field no longer available")
+        params = dict(state["params"])
+        key = field.prop_name.removeprefix("cpc_arch_")
+        value = float(value)
+        if not math.isfinite(value):
+            raise ValueError("Enter a finite value")
+        if field.kind in {"LENGTH","FACTOR"} and value <= 0:
+            raise ValueError("Value must be positive")
+        if key == "scotia_p2_y":
+            value = max(value, params["scotia_p1_y"] + max(params["height"]*1e-5,1e-9))
+        params[key] = value
+        return architectural_components.apply_parameters(state["controller"],params,context)
     if kind in {"COMPONENT_ROTATION", "DIRECT_VALUE"}:
         apply_value(obj, field_id, value, context)
         return True
@@ -587,6 +627,8 @@ def restore_edit_state(obj, field_id, state, context=None):
             _set_neutral_scale(uniform_resize_scope(obj))
         return bool(restored)
 
+    if kind == "SCOTIA_VALUE":
+        return architectural_components.apply_parameters(state["controller"],state["params"],context)
     if kind in {"COMPONENT_ROTATION", "DIRECT_VALUE"}:
         apply_value(obj, field_id, state["value"], context)
         return True
@@ -610,11 +652,11 @@ def shortcut_fields(obj, key):
     key = str(key or "").upper()
     fields = fields_for(obj)
     preferred = {
-        'L': ("length",),
+        'L': ("length", "scotia_start_tension", "scotia_end_tension"),
         'W': ("chord", "arch_chord", "width", "arch_width", "nose_chord", "nose_width", "tread1"),
         'H': ("height", "arch_height", "fascia", "cove_height", "rise1"),
-        'D': ("depth", "arch_depth", "nose_depth", "cove_depth"),
-        'F': ("fillet", "fillet_a", "cove_chord", "cove_width"),
+        'D': ("depth", "arch_depth", "nose_depth", "cove_depth", "scotia_p1_x", "scotia_p2_x"),
+        'F': ("fillet", "fillet_a", "cove_chord", "cove_width", "scotia_p1_y", "scotia_p2_y"),
     }.get(key, ())
     result = []
     for field_id in preferred:

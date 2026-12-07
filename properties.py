@@ -858,9 +858,9 @@ class CPC_PG_Settings(PropertyGroup):
     )
 
     arch_scotia_mode: EnumProperty(name="Scotia Construction", items=scotia_geometry.MODE_ITEMS, default='OPTICAL')
-    arch_scotia_p1_x: FloatProperty(name="P1 X", default=0.00321, unit='LENGTH', precision=5, soft_max=1.0)
+    arch_scotia_p1_x: FloatProperty(name="P1 X", default=0.00321, unit='LENGTH', precision=5, soft_min=-1.0, soft_max=1.0)
     arch_scotia_p1_y: FloatProperty(name="P1 Y", default=0.00087, min=0.0, unit='LENGTH', precision=5, soft_max=1.0)
-    arch_scotia_p2_x: FloatProperty(name="P2 X", default=-0.0027, unit='LENGTH', precision=5, soft_max=1.0)
+    arch_scotia_p2_x: FloatProperty(name="P2 X", default=-0.0027, unit='LENGTH', precision=5, soft_min=-1.0, soft_max=1.0)
     arch_scotia_p2_y: FloatProperty(name="P2 Y", default=0.02652, min=0.0, unit='LENGTH', precision=5, soft_max=1.0)
     arch_scotia_start_tension: FloatProperty(name="Start Tension", default=0.95, min=0.05, max=2.0, precision=3)
     arch_scotia_end_tension: FloatProperty(name="End Tension", default=0.75, min=0.05, max=2.0, precision=3)
@@ -1328,9 +1328,9 @@ def register():
     # Only the controller object in an instance owns meaningful values; selecting
     # any child resolves back to that controller in the UI.
     bpy.types.Object.cpc_arch_scotia_mode = EnumProperty(name="Scotia Construction", items=scotia_geometry.MODE_ITEMS, default='CLASSICAL', update=_update_arch_component)
-    bpy.types.Object.cpc_arch_scotia_p1_x = FloatProperty(name="P1 X", default=0.00321, unit='LENGTH', precision=5, soft_max=1.0, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_scotia_p1_x = FloatProperty(name="P1 X", default=0.00321, unit='LENGTH', precision=5, soft_min=-1.0, soft_max=1.0, update=_update_arch_component)
     bpy.types.Object.cpc_arch_scotia_p1_y = FloatProperty(name="P1 Y", default=0.00087, min=0.0, unit='LENGTH', precision=5, soft_max=1.0, update=_update_arch_component)
-    bpy.types.Object.cpc_arch_scotia_p2_x = FloatProperty(name="P2 X", default=-0.0027, unit='LENGTH', precision=5, soft_max=1.0, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_scotia_p2_x = FloatProperty(name="P2 X", default=-0.0027, unit='LENGTH', precision=5, soft_min=-1.0, soft_max=1.0, update=_update_arch_component)
     bpy.types.Object.cpc_arch_scotia_p2_y = FloatProperty(name="P2 Y", default=0.02652, min=0.0, unit='LENGTH', precision=5, soft_max=1.0, update=_update_arch_component)
     bpy.types.Object.cpc_arch_scotia_start_tension = FloatProperty(name="Start Tension", default=0.95, min=0.05, max=2.0, precision=3, update=_update_arch_component)
     bpy.types.Object.cpc_arch_scotia_end_tension = FloatProperty(name="End Tension", default=0.75, min=0.05, max=2.0, precision=3, update=_update_arch_component)
