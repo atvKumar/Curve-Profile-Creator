@@ -86,9 +86,11 @@ def default_chains(component_id):
     if group == "BASIC":
         sources = [(_basic_geometry(component_id), (0.0, 0.0), 0.0)]
     else:
+        values = ({"start_direction": "NEG_X", "end_direction": "POS_X"}
+                  if component_id in architectural_recipes.DIRECTIONAL_COMPONENTS else None)
         sources = [
             (part.geometry, part.translation, part.rotation)
-            for part in architectural_recipes.layout_recipe(component_id)
+            for part in architectural_recipes.layout_recipe(component_id, values)
         ]
     chains = []
     for geom, (dx, dy), angle in sources:

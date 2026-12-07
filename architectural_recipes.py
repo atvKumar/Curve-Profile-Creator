@@ -41,6 +41,22 @@ ARCHITECTURAL_COMPONENT_ITEMS = (
     ('CLASSICAL_SCOTIA', "Classical Scotia", "Two tangent quarter-circle hollows of unequal radius"),
 )
 
+# Existing packed IDs remain stable until the catalogue/data migration.
+DIRECTIONAL_COMPONENTS = frozenset({
+    'OVOLO_FILLETS', 'CAVETTO_FILLETS',
+    'CYMA_RECTA_FILLETS', 'CYMA_REVERSA_FILLETS',
+    'FASCIA_OVOLO_FILLET', 'FASCIA_CAVETTO_FILLET',
+})
+EXTENSION_DIRECTION_ITEMS = (
+    ('NEG_X', "-X / Left", "Extend away from the core towards local negative X"),
+    ('POS_X', "+X / Right", "Extend away from the core towards local positive X"),
+    ('POS_Y', "+Y / Up", "Extend away from the core towards local positive Y"),
+    ('NEG_Y', "-Y / Down", "Extend away from the core towards local negative Y"),
+    ('TANGENT', "Tangent", "Continue the endpoint tangent outwards"),
+    ('CUSTOM', "Custom Angle", "Outward direction measured from local positive X"),
+)
+_DIRECTIONS = frozenset(item[0] for item in EXTENSION_DIRECTION_ITEMS)
+
 ARCHITECTURAL_LABELS = {item[0]: item[1] for item in ARCHITECTURAL_COMPONENT_ITEMS}
 ALL_COMPONENT_LABELS = dict(ARCHITECTURAL_LABELS)
 ALL_COMPONENT_LABELS.update(constructed_shapes.CONSTRUCTED_LABELS)
@@ -161,6 +177,23 @@ def normalize_parameters(component_id: str, values=None) -> Dict[str, float | bo
         p["width"] = min(p["width"], p["height"] * 0.95)
         p["fullness"] = _factor(p.get("fullness"))
         p["secondary_fullness"] = _factor(p.get("secondary_fullness"))
+
+    if component_id in DIRECTIONAL_COMPONENTS:
+        # Missing fields in pre-G4 recipes mean tangent continuation, not
+        # the new creation defaults. Never silently reinterpret legacy curves.
+        for side in ("start", "end"):
+            key = side + "_direction"
+            direction = str(p.get(key, "TANGENT")).upper()
+            p[key] = direction if direction in _DIRECTIONS else "TANGENT"
+            key = side + "_angle"
+            try:
+                angle = float(p.get(key, 0.0))
+            except (TypeError, ValueError):
+                angle = 0.0
+            p[key] = angle if math.isfinite(angle) else 0.0
+    else:
+        for key in ("start_direction", "end_direction", "start_angle", "end_angle"):
+            p.pop(key, None)
 
     p["equal_fillets"] = bool(p.get("equal_fillets", True))
     p["equal_steps"] = bool(p.get("equal_steps", True))
@@ -307,6 +340,61 @@ def _geometry_from_part(part: RecipePart):
     )
 
 
+def _outward_direction(mode, angle, tangent):
+    if mode == "TANGENT":
+        return tangent
+    if mode == "CUSTOM":
+        return (math.cos(angle), math.sin(angle))
+    return {"NEG_X": (-1.0, 0.0), "POS_X": (1.0, 0.0),
+            "POS_Y": (0.0, 1.0), "NEG_Y": (0.0, -1.0)}[mode]
+
+
+def _directional_layout(recipe, p):
+    """Independent outward lines around an unrotated-by-direction core.
+
+    The canonical frame aligns the core's start tangent with +X, matching
+    the pre-G4 tangent-composed packed frame. Directions are expressed in
+    this frame, not world coordinates. The distal start remains local zero.
+    """
+    first, core, last = recipe
+    a, g, b = (_geometry_from_part(part) for part in recipe)
+    rotation = -_angle(g.start_tangent)
+    t0 = _rotate(g.start_tangent, rotation)
+    t1 = _rotate(g.end_tangent, rotation)
+    ds = _outward_direction(p["start_direction"], p["start_angle"], (-t0[0], -t0[1]))
+    de = _outward_direction(p["end_direction"], p["end_angle"], t1)
+    length_a = float(first.parameters["width"])
+    start = (-ds[0]*length_a, -ds[1]*length_a)
+    core_start = _rotate(g.segments[0].p0, rotation)
+    translation = (start[0]-core_start[0], start[1]-core_start[1])
+    end = _transform_point(g.segments[-1].p1, translation, rotation)
+    return [
+        LaidOutPart(first, a, (0.0, 0.0), _angle((-ds[0], -ds[1]))),
+        LaidOutPart(core, g, translation, rotation),
+        LaidOutPart(last, b, end, _angle(de)),
+    ]
+
+
+def directional_turn_delta(old_layout, new_layout, index, anchor_index):
+    """Residual rotation after endpoint-frame propagation of the prior child.
+
+    Propagation carries both the prior child's base-angle change and its
+    intrinsic outgoing tangent change. Remove that intrinsic change as well
+    as the upstream base rotation when applying the desired recipe frame.
+    """
+    old_angles = tuple(item.rotation for item in old_layout)
+    new_angles = tuple(item.rotation for item in new_layout)
+    delta = constructed_shapes.relative_turn_delta(
+        old_angles, new_angles, index, anchor_index)
+    previous = index + 1 if anchor_index else index - 1
+    if 0 <= previous < len(old_layout):
+        old = old_layout[previous].geometry
+        new = new_layout[previous].geometry
+        attr = "start_tangent" if anchor_index else "end_tangent"
+        delta -= _angle(getattr(new, attr)) - _angle(getattr(old, attr))
+    return constructed_shapes.wrapped_angle_delta(delta)
+
+
 def layout_recipe(component_id: str, values=None) -> List[LaidOutPart]:
     """Lay out a packed component in its canonical local 2D frame.
 
@@ -327,6 +415,10 @@ def layout_recipe(component_id: str, values=None) -> List[LaidOutPart]:
         return laid_out
 
     recipe = build_recipe(component_id, normalized)
+    if component_id in DIRECTIONAL_COMPONENTS:
+        # Use the original layout for legacy tangent/tangent recipes.
+        if (normalized["start_direction"], normalized["end_direction"]) != ("TANGENT", "TANGENT"):
+            return _directional_layout(recipe, normalized)
     laid_out: List[LaidOutPart] = []
 
     for index, part in enumerate(recipe):

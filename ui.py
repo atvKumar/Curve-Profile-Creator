@@ -173,8 +173,16 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
             row.prop(owner, prefix + "fillet_b", text="End Fillet")
 
     if component_id in fascia_components:
-        prop("fascia", "Fascia")
+        prop("fascia", "Start Fascia")
         prop("fillet_a", "End Fillet")
+
+    if component_id in architectural_recipes.DIRECTIONAL_COMPONENTS:
+        directions = layout.column(align=True)
+        directions.label(text="Extension Directions (Local)")
+        for side in ("start", "end"):
+            directions.prop(owner, prefix + side + "_direction", text=side.title())
+            if getattr(owner, prefix + side + "_direction") == 'CUSTOM':
+                directions.prop(owner, prefix + side + "_angle", text="Angle")
 
     if component_id == 'NOSE_COVE':
         prop("arc_construction_mode", "Construction")
@@ -302,7 +310,7 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text="0.5.0 development • G3.1", icon='INFO')
+        row.label(text="0.5.0 development • G4.1", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
         addon = context.preferences.addons.get(__package__)

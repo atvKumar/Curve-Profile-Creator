@@ -64,25 +64,29 @@ def architectural_parameters(component_id: str, values: Mapping | None = None):
     arc_mode = str(values.get("arc_construction_mode", "ARC_DEPTH") or "ARC_DEPTH").upper()
 
     fillet = PlacementParameter("F", "fillet_a", "Fillet", "MEMBER_SIZE")
+    fillets = (fillet,) if values.get("equal_fillets", True) else (
+        PlacementParameter("F", "fillet_a", "Start Fillet", "MEMBER_SIZE"),
+        PlacementParameter("F", "fillet_b", "End Fillet", "MEMBER_SIZE"),
+    )
 
     if component_id in {"OVOLO_FILLETS", "CAVETTO_FILLETS"}:
         if arc_mode == "ARC_DEPTH":
             return (
                 PlacementParameter("W", "width", "Chord", "WIDTH_OR_CHORD"),
                 PlacementParameter("D", "arc_depth", "Arc Depth", "ARC_DEPTH"),
-                fillet,
+                *fillets,
             )
         return (
             PlacementParameter("W", "width", "Width", "WIDTH_OR_CHORD"),
             PlacementParameter("H", "height", "Height", "HEIGHT_OR_RISE"),
-            fillet,
+            *fillets,
         )
 
     if component_id in {"CYMA_RECTA_FILLETS", "CYMA_REVERSA_FILLETS"}:
         items = [
             PlacementParameter("W", "width", "Width", "WIDTH_OR_CHORD"),
             PlacementParameter("H", "height", "Height", "HEIGHT_OR_RISE"),
-            fillet,
+            *fillets,
         ]
         if arc_mode == "ARC_DEPTH":
             items.append(PlacementParameter("D", "arc_depth", "Primary Arc Depth", "ARC_DEPTH"))

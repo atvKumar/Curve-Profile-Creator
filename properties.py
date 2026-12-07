@@ -13,7 +13,7 @@ from bpy.props import (
 )
 from bpy.types import AddonPreferences, PropertyGroup
 
-from .architectural_recipes import ARCHITECTURAL_COMPONENT_ITEMS
+from .architectural_recipes import ARCHITECTURAL_COMPONENT_ITEMS, EXTENSION_DIRECTION_ITEMS
 from .constructed_shapes import CONSTRUCTED_SHAPE_ITEMS
 from . import compound_geometry, primitive_geometry, profile_transforms, user_profiles
 
@@ -881,6 +881,10 @@ class CPC_PG_Settings(PropertyGroup):
     arch_fillet_a: FloatProperty(name="Fillet A", default=0.005, min=0.0001, soft_max=0.25, unit='LENGTH')
     arch_fillet_b: FloatProperty(name="Fillet B", default=0.005, min=0.0001, soft_max=0.25, unit='LENGTH')
     arch_equal_fillets: BoolProperty(name="Equal Fillets", default=True)
+    arch_start_direction: EnumProperty(name="Start Direction", items=EXTENSION_DIRECTION_ITEMS, default='NEG_X')
+    arch_end_direction: EnumProperty(name="End Direction", items=EXTENSION_DIRECTION_ITEMS, default='POS_X')
+    arch_start_angle: FloatProperty(name="Start Angle", default=math.pi, unit='ROTATION', subtype='ANGLE')
+    arch_end_angle: FloatProperty(name="End Angle", default=0.0, unit='ROTATION', subtype='ANGLE')
     arch_fascia: FloatProperty(name="Fascia", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_secondary_width: FloatProperty(name="Secondary Width", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_secondary_arc_depth: FloatProperty(
@@ -1341,6 +1345,10 @@ def register():
     bpy.types.Object.cpc_arch_fillet_a = FloatProperty(name="Fillet A", default=0.005, min=0.0001, soft_max=0.25, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_fillet_b = FloatProperty(name="Fillet B", default=0.005, min=0.0001, soft_max=0.25, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_equal_fillets = BoolProperty(name="Equal Fillets", default=True, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_start_direction = EnumProperty(name="Start Direction", items=EXTENSION_DIRECTION_ITEMS, default='TANGENT', update=_update_arch_component)
+    bpy.types.Object.cpc_arch_end_direction = EnumProperty(name="End Direction", items=EXTENSION_DIRECTION_ITEMS, default='TANGENT', update=_update_arch_component)
+    bpy.types.Object.cpc_arch_start_angle = FloatProperty(name="Start Angle", default=math.pi, unit='ROTATION', subtype='ANGLE', update=_update_arch_component)
+    bpy.types.Object.cpc_arch_end_angle = FloatProperty(name="End Angle", default=0.0, unit='ROTATION', subtype='ANGLE', update=_update_arch_component)
     bpy.types.Object.cpc_arch_fascia = FloatProperty(name="Fascia", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_secondary_width = FloatProperty(name="Secondary Width", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_secondary_arc_depth = FloatProperty(
@@ -1396,6 +1404,10 @@ def unregister():
         "cpc_arch_secondary_width",
         "cpc_arch_fascia",
         "cpc_arch_equal_fillets",
+        "cpc_arch_start_direction",
+        "cpc_arch_end_direction",
+        "cpc_arch_start_angle",
+        "cpc_arch_end_angle",
         "cpc_arch_fillet_b",
         "cpc_arch_fillet_a",
         "cpc_arch_convex_fullness",
