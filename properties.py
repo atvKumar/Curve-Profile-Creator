@@ -1006,6 +1006,36 @@ class CPC_PG_Settings(PropertyGroup):
         max=90.0,
     )
 
+    snap_grid: BoolProperty(
+        name="Grid",
+        description="Snap placement to the fixed XY construction grid relative to the 3D cursor",
+        default=False,
+    )
+    snap_grid_spacing: FloatProperty(
+        name="Grid Spacing",
+        description="Fixed construction-grid increment; independent of viewport zoom",
+        default=0.005,
+        min=0.000001,
+        soft_max=1.0,
+        unit='LENGTH',
+        precision=4,
+    )
+    snap_endpoints: BoolProperty(
+        name="Endpoints",
+        description="Snap to CPC endpoints and builder origin; endpoint connections are preserved",
+        default=True,
+    )
+    snap_tangents: BoolProperty(
+        name="Tangents",
+        description="Snap to tangent continuation rays",
+        default=True,
+    )
+    snap_midpoints: BoolProperty(
+        name="Midpoints",
+        description="Snap to CPC component midpoints with hosted attachments",
+        default=True,
+    )
+
     snap_pixels: IntProperty(
         name="Snap Radius",
         description="Screen-space endpoint snap radius during modal placement",
