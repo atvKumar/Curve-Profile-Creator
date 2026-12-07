@@ -13,6 +13,7 @@ sys.modules[pkg.__name__]=pkg
 r=importlib.import_module(pkg.__name__+".architectural_recipes")
 s=importlib.import_module(pkg.__name__+".semantic_paths")
 p=importlib.import_module(pkg.__name__+".profile_presets")
+placement=importlib.import_module(pkg.__name__+".placement_parameters")
 
 class Integrated(unittest.TestCase):
     def check(self,ident,params):
@@ -33,6 +34,32 @@ class Integrated(unittest.TestCase):
     def test_bead(self):
         for mode in ("NONE","START","END","BOTH"):
             self.check("QUIRK_BEAD",{"quirk_mode":mode})
+    def test_equal_quirks(self):
+        legacy={"quirk_start_width":.003,"quirk_end_width":.006,
+                "quirk_start_depth":.002,"quirk_end_depth":.004}
+        old=r.normalize_parameters("QUIRK_BEAD",legacy)
+        self.assertFalse(old["equal_quirks"])
+        self.assertEqual(old["quirk_end_width"],.006)
+        self.assertEqual(old["quirk_end_depth"],.004)
+        linked=r.normalize_parameters("QUIRK_BEAD",dict(legacy,equal_quirks=True))
+        for key in ("width","depth"):
+            self.assertEqual(linked["quirk_start_"+key],linked["quirk_end_"+key])
+        linked=s.edit(linked,"quirk_start_width",.007)
+        linked=s.edit(linked,"quirk_end_depth",.005)
+        self.assertEqual(linked["quirk_end_width"],.007)
+        self.assertEqual(linked["quirk_start_depth"],.005)
+        segs=self.check("QUIRK_BEAD",linked)
+        self.assertAlmostEqual(segs[-1].p1[1],linked["width"]+.014)
+        scaled=r.scale_length_parameters("QUIRK_BEAD",linked,2.)
+        self.assertEqual(scaled["quirk_end_width"],.014)
+        self.assertEqual(scaled["quirk_end_depth"],.010)
+        self.assertEqual({x.hotkey for x in placement.architectural_parameters("QUIRK_BEAD",linked)},{"W","D","F","J"})
+        unlinked=r.normalize_parameters("QUIRK_BEAD",dict(linked,equal_quirks=False))
+        unlinked=s.edit(unlinked,"quirk_end_width",.009)
+        self.assertEqual(unlinked["quirk_start_width"],.007)
+        self.assertEqual(unlinked["quirk_end_width"],.009)
+        self.assertEqual({x.hotkey for x in placement.architectural_parameters("QUIRK_BEAD",unlinked)},{"W","D","F","J","H","T"})
+
     def test_step(self):
         for mode in ("NONE","SQUARE","ROUND","OVOLO"):
             params=r.normalize_parameters("STEP_PROFILE",{"step_count":4,"equal_steps":False,"nose_mode":mode,"step_index":3})

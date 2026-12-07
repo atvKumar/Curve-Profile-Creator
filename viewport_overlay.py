@@ -15,7 +15,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
 from bpy_extras import view3d_utils
 
-from . import interaction_units, library, viewport_semantics
+from . import interaction_units, library, viewport_semantics, architectural_components
 
 
 _HANDLER_3D = None
@@ -623,7 +623,9 @@ def _draw_selected_semantic_hud(context, obj):
             color = _COLOR_HOVER if is_hover else (_COLOR_TEXT if field.editable else _COLOR_MUTED)
         optical_keys = {"scotia_p1_x":"D", "scotia_p1_y":"F", "scotia_p2_x":"J",
                         "scotia_p2_y":"K", "scotia_start_tension":"L", "scotia_end_tension":"T"}
-        key = optical_keys.get(field.field_id, "")
+        quirk_keys={"quirk_start_width":"F","quirk_start_depth":"J",
+                    "quirk_end_width":"H","quirk_end_depth":"T"}
+        key = optical_keys.get(field.field_id, quirk_keys.get(field.field_id,""))
         prefix = f"[{key}] {field.label}  " if key else f"{field.label}  "
         rows.append((prefix+value_text,color,
                      field.field_id if edit_active and field.editable else "",prefix))
@@ -631,7 +633,12 @@ def _draw_selected_semantic_hud(context, obj):
         rows.append(("Drag value • Click to type • Esc exit",_COLOR_MUTED,"",""))
         rows.append(("Shift fine • Ctrl snap",_COLOR_MUTED,"",""))
         if viewport_semantics.target_kind(obj) == "COMPONENT":
-            if any(f.field_id == "scotia_p1_x" for f in fields):
+            controller=architectural_components.controller_for(obj)
+            if controller and controller.get("cpc_arch_component_id")=="QUIRK_BEAD":
+                equal=bool(getattr(controller,"cpc_arch_equal_quirks",False))
+                rows.append(("W/D bead • F/J both quirks" if equal else "W/D bead • F/J start • H/T end",_COLOR_MUTED,"",""))
+                rows.append((f"Q Equal {'On' if equal else 'Off'} • Tab anchor",_COLOR_MUTED,"",""))
+            elif any(f.field_id == "scotia_p1_x" for f in fields):
                 rows.append(("W/H size • D/F P1 • J/K P2 • L/T tension",_COLOR_MUTED,"",""))
             else:
                 rows.append(("L/W/H/D/F/J • Tab anchor",_COLOR_MUTED,"",""))

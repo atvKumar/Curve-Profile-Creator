@@ -179,9 +179,10 @@ def _placement_overlay_lines(op, context):
                           f"N Count • K Index • Q Equal • M {values.get('nose_mode','NONE')}",
                           "D Nose Projection • F Nose Depth"])
         elif component_id=="QUIRK_BEAD":
+            equal=values.get("equal_quirks",False)
             lines.extend(["W Bead Chord • D Projection",
-                          "F/J Start Width/Depth • H/T End Width/Depth",
-                          f"M Quirks {values.get('quirk_mode','BOTH')}"])
+                          "F/J Equal Width/Depth" if equal else "F/J Start Width/Depth • H/T End Width/Depth",
+                          f"Q Equal {'On' if equal else 'Off'} • M Quirks {values.get('quirk_mode','BOTH')}"])
         else:
             shortcuts = placement_parameters.shortcut_text(params)
             lines.append((shortcuts + " • " if shortcuts else "") + "R Rotate")
@@ -1674,6 +1675,9 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
             elif self._component_id=="STEP_PROFILE" and key=="Q":
                 self._arch_params["equal_steps"]=not self._arch_params["equal_steps"]
                 change=True
+            elif self._component_id=="QUIRK_BEAD" and key=="Q":
+                self._arch_params["equal_quirks"]=not self._arch_params.get("equal_quirks",False)
+                change=True
             elif self._component_id in {"STEP_PROFILE","QUIRK_BEAD"} and key=="M":
                 field="nose_mode" if self._component_id=="STEP_PROFILE" else "quirk_mode"
                 items=semantic_paths.NOSES if field=="nose_mode" else semantic_paths.QUIRKS
@@ -2123,6 +2127,23 @@ class CPC_OT_ViewportDimensionEdit(Operator):
                 viewport_overlay.update_dimension_edit(active_field="", hover_field="", scrub_active=False, message="")
                 return {'RUNNING_MODAL'}
             return {'RUNNING_MODAL'}
+
+        # Q toggles the quirk pair in the existing semantic editor, without
+        # interrupting an unfinished typed number or a pointer scrub.
+        if event.type=='Q' and event.value=='PRESS' and not self._input_text:
+            controller=architectural_components.controller_for(self._target)
+            if controller and controller.get("cpc_arch_component_id")=="QUIRK_BEAD":
+                try:
+                    self._cancel_field(mouse_region)
+                    params=architectural_components.controller_parameters(controller)
+                    params["equal_quirks"]=not params.get("equal_quirks",False)
+                    architectural_components.apply_parameters(controller,params,context)
+                    viewport_overlay.update_dimension_edit(mouse_region=mouse_region,
+                        hover_field="",message="Equal Quirks • "+("On" if params["equal_quirks"] else "Off"))
+                    viewport_overlay.tag_redraw_all(context)
+                except Exception as exc:
+                    viewport_overlay.update_dimension_edit(message=f"Error • {exc}")
+                return {'RUNNING_MODAL'}
 
         if self._active_field:
             if event.value == 'PRESS':

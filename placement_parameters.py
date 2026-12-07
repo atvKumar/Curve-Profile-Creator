@@ -73,9 +73,16 @@ def architectural_parameters(component_id: str, values: Mapping | None = None):
             PlacementParameter("F","nose_depth","Nose Depth","MEMBER_SIZE"),
         )
     if component_id == "QUIRK_BEAD":
-        return (
+        core = (
             PlacementParameter("W","width","Bead Chord","WIDTH_OR_CHORD"),
             PlacementParameter("D","arc_depth","Bead Projection","ARC_DEPTH"),
+        )
+        if values.get("equal_quirks",False):
+            return core + (
+                PlacementParameter("F","quirk_start_width","Quirk Width (Equal)","MEMBER_SIZE"),
+                PlacementParameter("J","quirk_start_depth","Quirk Depth (Equal)","MEMBER_SIZE"),
+            )
+        return core + (
             PlacementParameter("F","quirk_start_width","Start Quirk Width","MEMBER_SIZE"),
             PlacementParameter("J","quirk_start_depth","Start Quirk Depth","MEMBER_SIZE"),
             PlacementParameter("H","quirk_end_width","End Quirk Width","MEMBER_SIZE"),

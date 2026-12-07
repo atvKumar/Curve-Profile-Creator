@@ -118,12 +118,23 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
         prop("width","Bead Chord")
         prop("arc_depth","Bead Projection")
         prop("quirk_mode","Quirks")
-        for side in ("start","end"):
-            if getattr(owner,prefix+"quirk_mode") in {"BOTH",side.upper()}:
+        prop("equal_quirks","Equal Quirks")
+        mode=getattr(owner,prefix+"quirk_mode")
+        equal=getattr(owner,prefix+"equal_quirks")
+        if equal:
+            if mode!="NONE":
                 row=layout.row(align=True)
-                row.prop(owner,prefix+"quirk_"+side+"_width",text=side.title()+" Width")
-                row.prop(owner,prefix+"quirk_"+side+"_depth",text="Depth")
-        layout.label(text="W/D bead • F/J start • H/T end • M mode")
+                row.prop(owner,prefix+"quirk_start_width",text="Width")
+                row.prop(owner,prefix+"quirk_start_depth",text="Depth")
+            layout.label(text="F/J: Equal Width/Depth")
+        else:
+            for side in ("start","end"):
+                if mode in {"BOTH",side.upper()}:
+                    row=layout.row(align=True)
+                    row.prop(owner,prefix+"quirk_"+side+"_width",text=side.title()+" Width")
+                    row.prop(owner,prefix+"quirk_"+side+"_depth",text="Depth")
+            layout.label(text="F/J Start • H/T End")
+        layout.label(text="W/D bead • Q Equal • M mode (place)")
         return
     fillet_components = {
         'OVOLO_FILLETS', 'CAVETTO_FILLETS',
@@ -360,7 +371,7 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text="0.5.0 development • G4.3.1 Complete Steps", icon='INFO')
+        row.label(text="0.5.0 development • G4.3.2 Equal Quirks", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
         addon = context.preferences.addons.get(__package__)

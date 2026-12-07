@@ -619,6 +619,13 @@ def _set_step_value(owner,prefix,key,value):
     else:
         setattr(owner,prefix+"step_overrides",result["step_overrides"])
 
+def _sync_scene_quirks(self, _context):
+    """Keep creation fields equal even when the user later unlinks them."""
+    if self.arch_equal_quirks:
+        self.arch_quirk_end_width=self.arch_quirk_start_width
+        self.arch_quirk_end_depth=self.arch_quirk_start_depth
+
+
 def _update_arch_component_defaults(self, _context):
     component_id = str(getattr(self, "arch_component", "") or "").upper()
     if component_id in semantic_paths.CORES:
@@ -957,11 +964,12 @@ class CPC_PG_Settings(PropertyGroup):
     arch_step_rise: FloatProperty(name="Rise",unit="LENGTH",min=1e-6,get=lambda s:_step_value(s,"arch_","step_rise"),set=lambda s,v:_set_step_value(s,"arch_","step_rise",v))
     arch_nose_mode: EnumProperty(name="Nosing", items=semantic_paths.NOSES, default="NONE")
     arch_quirk_mode: EnumProperty(name="Quirks", items=semantic_paths.QUIRKS, default="BOTH")
+    arch_equal_quirks: BoolProperty(name="Equal Quirks", description="Link both recess widths and depths", default=True, update=_sync_scene_quirks)
     arch_nose_projection: FloatProperty(name="nose projection", default=0.004, min=0.000001, soft_max=1.0, unit="LENGTH")
     arch_nose_depth: FloatProperty(name="nose depth", default=0.004, min=0.000001, soft_max=1.0, unit="LENGTH")
-    arch_quirk_start_width: FloatProperty(name="quirk start width", default=0.003, min=0.000001, soft_max=1.0, unit="LENGTH")
+    arch_quirk_start_width: FloatProperty(name="quirk start width", default=0.003, min=0.000001, soft_max=1.0, unit="LENGTH", update=_sync_scene_quirks)
     arch_quirk_end_width: FloatProperty(name="quirk end width", default=0.003, min=0.000001, soft_max=1.0, unit="LENGTH")
-    arch_quirk_start_depth: FloatProperty(name="quirk start depth", default=0.002, min=0.000001, soft_max=1.0, unit="LENGTH")
+    arch_quirk_start_depth: FloatProperty(name="quirk start depth", default=0.002, min=0.000001, soft_max=1.0, unit="LENGTH", update=_sync_scene_quirks)
     arch_quirk_end_depth: FloatProperty(name="quirk end depth", default=0.002, min=0.000001, soft_max=1.0, unit="LENGTH")
 
     parametric_part: EnumProperty(
@@ -1445,6 +1453,7 @@ def register():
     bpy.types.Object.cpc_arch_step_rise = FloatProperty(name="Rise",unit="LENGTH",min=1e-6,get=lambda s:_step_value(s,"cpc_arch_","step_rise"),set=lambda s,v:_set_step_value(s,"cpc_arch_","step_rise",v))
     bpy.types.Object.cpc_arch_nose_mode = EnumProperty(name="Nosing", items=semantic_paths.NOSES, default="NONE", update=_update_arch_component)
     bpy.types.Object.cpc_arch_quirk_mode = EnumProperty(name="Quirks", items=semantic_paths.QUIRKS, default="BOTH", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_equal_quirks = BoolProperty(name="Equal Quirks", description="Link both recess widths and depths", default=False, update=_update_arch_component)
     bpy.types.Object.cpc_arch_nose_projection = FloatProperty(name="nose projection", default=0.004, min=0.000001, soft_max=1.0, unit="LENGTH", update=_update_arch_component)
     bpy.types.Object.cpc_arch_nose_depth = FloatProperty(name="nose depth", default=0.004, min=0.000001, soft_max=1.0, unit="LENGTH", update=_update_arch_component)
     bpy.types.Object.cpc_arch_quirk_start_width = FloatProperty(name="quirk start width", default=0.003, min=0.000001, soft_max=1.0, unit="LENGTH", update=_update_arch_component)
@@ -1481,6 +1490,7 @@ def unregister():
         "cpc_arch_step_rise",
         "cpc_arch_nose_mode",
         "cpc_arch_quirk_mode",
+        "cpc_arch_equal_quirks",
         "cpc_arch_nose_projection",
         "cpc_arch_nose_depth",
         "cpc_arch_quirk_start_width",

@@ -64,3 +64,14 @@ limited by the preceding tread. Total nominal endpoint displacement is
 unchanged. Existing G4.3 STEP_PROFILE trial records regenerate with the
 corrected shape on reopen; legacy SINGLE_STEP and DOUBLE_STEP unchanged.
 Committed geometry remains untouched until explicit recommit.
+
+## G4.3.2 — Equal Quirks
+New creation settings default to Equal Quirks on. Missing saved flag means
+off for backwards compatibility; existing asymmetric shapes remain unchanged.
+Q toggles during placement and E semantic editing. Enabling equality adopts
+start width/depth at both ends; F/J then adjust the pair. Disabling equality
+retains the current equal dimensions, then H/T edit the end independently.
+The N-panel exposes the same checkbox and shared/independent dimensions.
+Semantic normalization enforces the constraint, and the existing path
+parameter persistence and uniform resize include it; no schema bump.
+Regression checks cover legacy, toggle, linked edits, resize, and routing.

@@ -14,7 +14,7 @@ QUIRKS=(("BOTH","Double","Both quirks"),("START","Start","Start quirk"),
         ("END","End","End quirk"),("NONE","None","Plain bead"))
 DEFAULTS={"start_enabled":False,"end_enabled":False,"step_count":2,"step_index":1,
           "step_overrides":"{}","nose_mode":"NONE","nose_projection":.004,"nose_depth":.004,
-          "quirk_mode":"BOTH","quirk_start_width":.003,"quirk_end_width":.003,
+          "quirk_mode":"BOTH","equal_quirks":False,"quirk_start_width":.003,"quirk_end_width":.003,
           "quirk_start_depth":.002,"quirk_end_depth":.002}
 KEYS=tuple(DEFAULTS)
 LENGTH_KEYS=("nose_projection","nose_depth","quirk_start_width","quirk_end_width",
@@ -46,7 +46,10 @@ def normalize(values):
     p["step_overrides"]=json.dumps(overrides(p["step_overrides"]),sort_keys=True)
     for key,items in (("nose_mode",NOSES),("quirk_mode",QUIRKS)):
         if p[key] not in {i[0] for i in items}: p[key]=DEFAULTS[key]
-    for key in ("start_enabled","end_enabled"): p[key]=bool(p[key])
+    for key in ("start_enabled","end_enabled","equal_quirks"): p[key]=bool(p[key])
+    if p["equal_quirks"]:
+        p["quirk_end_width"]=p["quirk_start_width"]
+        p["quirk_end_depth"]=p["quirk_start_depth"]
     return p
 
 def step_size(p,i=None):
@@ -62,6 +65,11 @@ def edit(p,key,value):
         else:
             data=overrides(p["step_overrides"]);pair=list(step_size(p));pair[j]=positive(value)
             data[str(p["step_index"])]=pair;p["step_overrides"]=json.dumps(data,sort_keys=True)
+    elif p.get("equal_quirks",False) and key in (
+            "quirk_start_width","quirk_end_width","quirk_start_depth","quirk_end_depth"):
+        dimension=key.rsplit("_",1)[-1]
+        for side in ("start","end"):
+            p["quirk_"+side+"_"+dimension]=positive(value)
     else: p[key]=value
     return p
 
