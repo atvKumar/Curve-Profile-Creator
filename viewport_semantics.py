@@ -98,6 +98,13 @@ def _basic_fields(obj):
 def _architectural_fields(selected, controller):
     component_id = str(controller.get("cpc_arch_component_id", ""))
     fields = []
+    from . import semantic_paths, placement_parameters
+    if component_id in semantic_paths.IDS:
+        params=architectural_components.controller_parameters(controller)
+        for desc in placement_parameters.architectural_parameters(component_id,params):
+            fields.append(_field(desc.field,desc.label,controller,"cpc_arch_"+desc.field,
+                          kind="COUNT" if desc.semantic=="COUNT" else "LENGTH"))
+        return fields
 
     if component_id in _ARC_PACKED:
         mode = str(getattr(controller, "cpc_arch_arc_construction_mode", "ARC_DEPTH"))
@@ -264,6 +271,8 @@ def format_field_value(context, field, *, value=None):
     shown = field.value if value is None else float(value)
     if field.kind == "ANGLE":
         return f"{math.degrees(shown):.2f}°"
+    if field.kind == "COUNT":
+        return str(int(shown))
     if field.kind in {"FACTOR", "RESIZE_ACTION"}:
         return f"{shown:.3f}×"
     from . import interaction_units
@@ -285,6 +294,8 @@ def resolve_scrub_value(
     kind = str(field_kind or "")
     start = float(start_value)
     dx = float(total_dx)
+    if kind == "COUNT":
+        return max(1,round(start+dx*(.02 if shift else .15)))
     if kind == "SIGNED_LENGTH":
         return start + dx * max(abs(start), .001) * .01 * (.1 if shift else 1.0)
     if kind == "LENGTH":
@@ -453,7 +464,7 @@ def apply_value(obj, field_id, value, context=None):
         change = "rotation" if field.field_id == "profile_rotation" else "uniform_scale"
         properties.set_profile_placement_state(settings, context, obj, **{change: value})
         return field
-    setattr(field.owner, field.prop_name, value)
+    setattr(field.owner, field.prop_name, int(round(value)) if field.kind=="COUNT" else value)
     return field
 
 
@@ -517,7 +528,7 @@ def capture_edit_state(obj, field_id):
             "value": field.value,
         }
 
-    if field.kind in {"LENGTH", "SIGNED_LENGTH"}:
+    if field.kind in {"LENGTH", "SIGNED_LENGTH","COUNT"}:
         return {
             "kind": "DIRECT_VALUE",
             "field_id": field.field_id,
@@ -651,6 +662,12 @@ def restore_edit_state(obj, field_id, state, context=None):
 def shortcut_fields(obj, key):
     key = str(key or "").upper()
     fields = fields_for(obj)
+    from . import semantic_paths,placement_parameters
+    controller=architectural_components.controller_for(obj) if obj and obj.get("cpc_arch_instance_id") else None
+    if controller and controller.get("cpc_arch_component_id") in semantic_paths.IDS:
+        desc=placement_parameters.by_hotkey(placement_parameters.architectural_parameters(
+            controller.get("cpc_arch_component_id"),architectural_components.controller_parameters(controller)),key)
+        return tuple(f for f in fields if desc and f.field_id==desc.field and f.editable)
     preferred = {
         'L': ("length", "scotia_start_tension"),
         'T': ("scotia_end_tension",),

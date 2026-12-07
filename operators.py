@@ -8,7 +8,7 @@ from mathutils import Matrix, Vector, geometry as mu_geometry
 from bpy_extras import view3d_utils
 
 from . import architectural_components, architectural_recipes, compound_geometry, connected_transforms, geometry, interaction_units, junctions, library, placement_parameters, primitives, profile_presets, profile_transforms, properties, primitive_geometry, semantic_gestures, user_profiles, viewport_overlay, viewport_semantics
-from . import EXTENSION_VERSION, construction_snap, draw_geometry
+from . import EXTENSION_VERSION, construction_snap, draw_geometry, semantic_paths
 
 
 def _settings(context):
@@ -126,7 +126,7 @@ def _placement_overlay_lines(op, context):
             descriptor = op._placement_parameter_descriptor(dimension_mode)
             label = descriptor.label if descriptor else "Dimension"
             value = op._get_placement_dimension(dimension_mode)
-            shown = f"{value:.3f}×" if descriptor and descriptor.semantic == "FACTOR" else viewport_overlay.format_length(context, value)
+            shown = (str(int(value)) if descriptor and descriptor.semantic=="COUNT" else f"{value:.3f}×" if descriptor and descriptor.semantic=="FACTOR" else viewport_overlay.format_length(context, value))
             lines.append(f"{label}  {shown}")
             if descriptor and descriptor.semantic == "ARC_DEPTH":
                 radius = op._placement_arc_radius()
@@ -174,6 +174,14 @@ def _placement_overlay_lines(op, context):
             if shortcuts:
                 lines.append(shortcuts + " • R Rotate")
             lines.extend(architectural_recipes.extension_shortcut_lines(values,component_id))
+        elif component_id=="STEP_PROFILE":
+            lines.extend([f"Step {values.get('step_index',1)} / {values.get('step_count',2)} • W/H Tread/Rise",
+                          f"N Count • K Index • Q Equal • M {values.get('nose_mode','NONE')}",
+                          "D Nose Projection • F Nose Depth"])
+        elif component_id=="QUIRK_BEAD":
+            lines.extend(["W Bead Chord • D Projection",
+                          "F/J Start Width/Depth • H/T End Width/Depth",
+                          f"M Quirks {values.get('quirk_mode','BOTH')}"])
         else:
             shortcuts = placement_parameters.shortcut_text(params)
             lines.append((shortcuts + " • " if shortcuts else "") + "R Rotate")
@@ -1089,7 +1097,7 @@ class CPC_OT_PlacePart(Operator):
         suffix = f" | Typed {typed}" if typed else ""
         siblings = placement_parameters.by_hotkey_all(self._placement_parameter_map(), self._dimension_mode)
         cycle_hint = f"  {self._dimension_mode}: Next member" if len(siblings) > 1 else ""
-        shown = f"{value:.3f}×" if descriptor and descriptor.semantic == "FACTOR" else viewport_overlay.format_length(context, value)
+        shown = (str(int(value)) if descriptor and descriptor.semantic=="COUNT" else f"{value:.3f}×" if descriptor and descriptor.semantic=="FACTOR" else viewport_overlay.format_length(context, value))
         context.workspace.status_text_set(
             f"Adjust {label} | Mouse: Adjust  Shift: Fine{cycle_hint}  Type exact value  LMB/Enter: Accept  RMB/Esc: Cancel | Value {shown}{suffix}"
         )
@@ -1100,7 +1108,9 @@ class CPC_OT_PlacePart(Operator):
         sensitivity = 0.01 * (0.2 if event.shift else 1.0)
         self._dimension_raw_delta += dx * sensitivity
         descriptor = self._placement_parameter_descriptor(self._dimension_mode)
-        if descriptor and descriptor.semantic == "SIGNED_LENGTH":
+        if descriptor and descriptor.semantic=="COUNT":
+            value=max(1,round(self._dimension_start_value+self._dimension_raw_delta*15))
+        elif descriptor and descriptor.semantic == "SIGNED_LENGTH":
             scale = max(abs(self._dimension_start_value), float(self._arch_params["height"])*.1)
             value = self._dimension_start_value + scale*self._dimension_raw_delta
         else:
@@ -1120,7 +1130,7 @@ class CPC_OT_PlacePart(Operator):
                 if typed:
                     try:
                         descriptor = self._placement_parameter_descriptor(self._dimension_mode)
-                        if descriptor and descriptor.semantic == "FACTOR":
+                        if descriptor and descriptor.semantic in {"FACTOR","COUNT"}:
                             value = semantic_gestures.parse_positive_factor(typed)
                         else:
                             value = interaction_units.parse_length(
@@ -1175,7 +1185,7 @@ class CPC_OT_PlacePart(Operator):
                 if typed:
                     try:
                         descriptor = self._placement_parameter_descriptor(self._dimension_mode)
-                        if descriptor and descriptor.semantic == "FACTOR":
+                        if descriptor and descriptor.semantic in {"FACTOR","COUNT"}:
                             value = semantic_gestures.parse_positive_factor(typed)
                         else:
                             value = interaction_units.parse_length(
@@ -1443,6 +1453,8 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
         descriptor = self._placement_parameter_descriptor(mode)
         if descriptor is None:
             raise KeyError(mode)
+        if descriptor.field in {"step_tread","step_rise"}:
+            return semantic_paths.step_size(self._arch_params)[0 if descriptor.field=="step_tread" else 1]
         return float(self._arch_params.get(descriptor.field, 0.001))
 
     def _placement_arc_radius(self):
@@ -1487,7 +1499,10 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
             # Selecting J and changing the end length explicitly separates
             # the pair, even if the creation panel had Equal Fillets enabled.
             self._arch_params["equal_fillets"] = False
-        self._arch_params[descriptor.field] = value
+        if self._component_id in semantic_paths.CORES:
+            if descriptor.field=="fillet_a": self._arch_params["start_enabled"]=True
+            if descriptor.field=="fillet_b": self._arch_params["end_enabled"]=True
+        self._arch_params = semantic_paths.edit(self._arch_params,descriptor.field,value) if self._component_id in semantic_paths.IDS else dict(self._arch_params,**{descriptor.field:value})
         self._arch_params = architectural_recipes.normalize_parameters(self._component_id, self._arch_params)
         self._local_matrices = architectural_components.refresh_preview(
             self._obj, self._parts, self._component_id, self._arch_params
@@ -1645,6 +1660,33 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
         return {'FINISHED'}
 
     def modal(self, context, event):
+        if (self._component_id in semantic_paths.IDS and not self._rotate_mode
+            and event.value=="PRESS" and not self._dimension_numeric):
+            key=event.type
+            change=False
+            if self._component_id in semantic_paths.CORES and key in {"U","I"}:
+                field="start_enabled" if key=="U" else "end_enabled"
+                self._arch_params[field]=not self._arch_params[field]
+                change=True
+            elif self._component_id=="STEP_PROFILE" and key=="Q":
+                self._arch_params["equal_steps"]=not self._arch_params["equal_steps"]
+                change=True
+            elif self._component_id in {"STEP_PROFILE","QUIRK_BEAD"} and key=="M":
+                field="nose_mode" if self._component_id=="STEP_PROFILE" else "quirk_mode"
+                items=semantic_paths.NOSES if field=="nose_mode" else semantic_paths.QUIRKS
+                ids=[item[0] for item in items]
+                self._arch_params[field]=ids[(ids.index(self._arch_params[field])+(-1 if event.shift else 1))%len(ids)]
+                change=True
+            if change:
+                self._dimension_mode=None
+                self._dimension_field=""
+                self._packed_dimension_baseline=None
+                self._arch_params=architectural_recipes.normalize_parameters(self._component_id,self._arch_params)
+                self._local_matrices=architectural_components.refresh_preview(self._obj,self._parts,self._component_id,self._arch_params)
+                if self._current_target is not None:
+                    self._orient_preview(context,self._current_target,self._current_outward)
+                _sync_placement_overlay(self,context,event)
+                return {"RUNNING_MODAL"}
         if (self._component_id in architectural_recipes.DIRECTIONAL_COMPONENTS
             and not self._rotate_mode and event.value == 'PRESS'
             and not self._dimension_numeric and event.type in {'G','B','Q'}):
@@ -1936,7 +1978,7 @@ class CPC_OT_ViewportDimensionEdit(Operator):
                 )
             elif field.kind == "ANGLE":
                 value = semantic_gestures.parse_angle_degrees(self._input_text)
-            elif field.kind in {"FACTOR", "RESIZE_ACTION"}:
+            elif field.kind in {"FACTOR", "RESIZE_ACTION","COUNT"}:
                 value = semantic_gestures.parse_positive_factor(self._input_text)
             else:
                 raise ValueError(f"Unsupported semantic field kind: {field.kind}")

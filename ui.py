@@ -98,12 +98,39 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
     def prop(name, text=None, **kwargs):
         layout.prop(owner, prefix + name, text=text or "", **kwargs)
 
+    from . import semantic_paths
+    if component_id == "STEP_PROFILE":
+        prop("step_count","Steps")
+        prop("equal_steps","Equal Steps")
+        if not getattr(owner,prefix+"equal_steps"):
+            prop("step_index","Edit Step")
+        row=layout.row(align=True)
+        row.prop(owner,prefix+"step_tread",text="Tread")
+        row.prop(owner,prefix+"step_rise",text="Rise")
+        prop("nose_mode","Nosing")
+        if getattr(owner,prefix+"nose_mode")!="NONE":
+            prop("nose_projection","Projection")
+            prop("nose_depth","Nose Depth")
+        layout.label(text="W/H tread/rise • N count • K index")
+        layout.label(text="D/F nose size • M nose type • Q equal")
+        return
+    if component_id == "QUIRK_BEAD":
+        prop("width","Bead Chord")
+        prop("arc_depth","Bead Projection")
+        prop("quirk_mode","Quirks")
+        for side in ("start","end"):
+            if getattr(owner,prefix+"quirk_mode") in {"BOTH",side.upper()}:
+                row=layout.row(align=True)
+                row.prop(owner,prefix+"quirk_"+side+"_width",text=side.title()+" Width")
+                row.prop(owner,prefix+"quirk_"+side+"_depth",text="Depth")
+        layout.label(text="W/D bead • F/J start • H/T end • M mode")
+        return
     fillet_components = {
         'OVOLO_FILLETS', 'CAVETTO_FILLETS',
         'CYMA_RECTA_FILLETS', 'CYMA_REVERSA_FILLETS',
-    }
-    quarter_components = {'OVOLO_FILLETS', 'CAVETTO_FILLETS'}
-    cyma_components = {'CYMA_RECTA_FILLETS', 'CYMA_REVERSA_FILLETS'}
+    } | set(semantic_paths.CORES)
+    quarter_components = {'OVOLO_FILLETS', 'CAVETTO_FILLETS','OVOLO_PROFILE','CAVETTO_PROFILE','TORUS_PROFILE'}
+    cyma_components = {'CYMA_RECTA_FILLETS', 'CYMA_REVERSA_FILLETS','CYMA_RECTA_PROFILE','CYMA_REVERSA_PROFILE'}
     fascia_components = {'FASCIA_OVOLO_FILLET', 'FASCIA_CAVETTO_FILLET'}
     arc_depth_components = quarter_components | fascia_components | {'SIMPLE_SCOTIA'}
 
@@ -164,6 +191,11 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
             row.prop(owner, prefix + "convex_fullness", text="Convex")
 
     if component_id in fillet_components:
+        if component_id in semantic_paths.CORES:
+            row=layout.row(align=True)
+            row.prop(owner,prefix+"start_enabled",text="Start Extension")
+            row.prop(owner,prefix+"end_enabled",text="End Extension")
+            layout.label(text="U/I toggle ends during placement")
         prop("equal_fillets", "Equal Fillets")
         if getattr(owner, prefix + "equal_fillets"):
             prop("fillet_a", "Fillet")
@@ -326,7 +358,7 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text="0.5.0 development • G4.2.1 Controls", icon='INFO')
+        row.label(text="0.5.0 development • G4.3 Integrated", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
         addon = context.preferences.addons.get(__package__)
@@ -362,6 +394,9 @@ class CPC_PT_Main(Panel):
             'CYMA_RECTA_FILLETS': "Cyma R + F", 'CYMA_REVERSA_FILLETS': "Rev. + F",
             'FASCIA_OVOLO_FILLET': "Fascia + O", 'FASCIA_CAVETTO_FILLET': "Fascia + C",
             'NOSE_COVE': "Nose/Cove", 'CLASSICAL_SCOTIA': "Scotia",
+            'OVOLO_PROFILE': "Ovolo", 'CAVETTO_PROFILE': "Cavetto", 'TORUS_PROFILE': "Torus",
+            'CYMA_RECTA_PROFILE': "Cyma R.", 'CYMA_REVERSA_PROFILE': "Cyma Rev.",
+            'QUIRK_BEAD': "Quirk Bead", 'STEP_PROFILE': "Step",
         }
         for group, ident, label, _ in component_palette.VISIBLE_CATALOGUE:
             icon_id = component_palette.icon_id(ident)

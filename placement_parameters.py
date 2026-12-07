@@ -19,7 +19,7 @@ class PlacementParameter:
     chord_field: str = ""
 
 
-HOTKEY_ORDER = ("L", "W", "H", "D", "F", "J", "K", "T")
+HOTKEY_ORDER = ("L", "W", "H", "D", "F", "J", "K", "T", "N")
 
 
 def _ordered(items: Sequence[PlacementParameter]):
@@ -63,13 +63,33 @@ def architectural_parameters(component_id: str, values: Mapping | None = None):
     values = dict(values or {})
     arc_mode = str(values.get("arc_construction_mode", "ARC_DEPTH") or "ARC_DEPTH").upper()
 
+    if component_id == "STEP_PROFILE":
+        return (
+            PlacementParameter("W","step_tread","Tread","MEMBER_SIZE"),
+            PlacementParameter("H","step_rise","Rise","MEMBER_SIZE"),
+            PlacementParameter("N","step_count","Step Count","COUNT"),
+            PlacementParameter("K","step_index","Edit Step","COUNT"),
+            PlacementParameter("D","nose_projection","Nose Projection","MEMBER_SIZE"),
+            PlacementParameter("F","nose_depth","Nose Depth","MEMBER_SIZE"),
+        )
+    if component_id == "QUIRK_BEAD":
+        return (
+            PlacementParameter("W","width","Bead Chord","WIDTH_OR_CHORD"),
+            PlacementParameter("D","arc_depth","Bead Projection","ARC_DEPTH"),
+            PlacementParameter("F","quirk_start_width","Start Quirk Width","MEMBER_SIZE"),
+            PlacementParameter("J","quirk_start_depth","Start Quirk Depth","MEMBER_SIZE"),
+            PlacementParameter("H","quirk_end_width","End Quirk Width","MEMBER_SIZE"),
+            PlacementParameter("T","quirk_end_depth","End Quirk Depth","MEMBER_SIZE"),
+        )
+    if component_id == "TORUS_PROFILE":
+        component_id="OVOLO_PROFILE"
     fillet = PlacementParameter("F", "fillet_a", "Fillet", "MEMBER_SIZE")
     fillets = (
         PlacementParameter("F", "fillet_a", "Both Fillets" if values.get("equal_fillets", True) else "Start Fillet", "MEMBER_SIZE"),
         PlacementParameter("J", "fillet_b", "End Fillet", "MEMBER_SIZE"),
     )
 
-    if component_id in {"OVOLO_FILLETS", "CAVETTO_FILLETS"}:
+    if component_id in {"OVOLO_FILLETS", "CAVETTO_FILLETS","OVOLO_PROFILE","CAVETTO_PROFILE"}:
         if arc_mode == "ARC_DEPTH":
             return (
                 PlacementParameter("W", "width", "Chord", "WIDTH_OR_CHORD"),
@@ -82,7 +102,7 @@ def architectural_parameters(component_id: str, values: Mapping | None = None):
             *fillets,
         )
 
-    if component_id in {"CYMA_RECTA_FILLETS", "CYMA_REVERSA_FILLETS"}:
+    if component_id in {"CYMA_RECTA_FILLETS", "CYMA_REVERSA_FILLETS","CYMA_RECTA_PROFILE","CYMA_REVERSA_PROFILE"}:
         items = [
             PlacementParameter("W", "width", "Width", "WIDTH_OR_CHORD"),
             PlacementParameter("H", "height", "Height", "HEIGHT_OR_RISE"),

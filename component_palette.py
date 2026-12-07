@@ -22,7 +22,13 @@ _BY_ID = {entry[1]: entry for entry in CATALOGUE}
 
 # Retain all legacy IDs for existing scenes and recipes; hide redundant tools
 # from new component selection until the G5 migration is implemented.
-VISIBLE_CATALOGUE = tuple(item for item in CATALOGUE if item[1] != 'SIMPLE_SCOTIA')
+LEGACY_HIDDEN = frozenset({
+    "OVOLO","CAVETTO","CYMA_RECTA","CYMA_REVERSA","TORUS",
+    "OVOLO_FILLETS","CAVETTO_FILLETS","CYMA_RECTA_FILLETS","CYMA_REVERSA_FILLETS",
+    "FASCIA_OVOLO_FILLET","FASCIA_CAVETTO_FILLET","SIMPLE_SCOTIA",
+    "SINGLE_STEP","DOUBLE_STEP",
+})
+VISIBLE_CATALOGUE = tuple(item for item in CATALOGUE if item[1] not in LEGACY_HIDDEN)
 
 
 def entry(component_id):

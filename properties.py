@@ -624,6 +624,8 @@ def _update_arch_component_defaults(self, _context):
     if component_id in semantic_paths.CORES:
         self.arch_start_enabled=False
         self.arch_end_enabled=False
+        self.arch_start_direction='NEG_X'
+        self.arch_end_direction='POS_X'
         self.arch_arc_construction_mode='ARC_DEPTH'
         self.arch_arc_depth=primitive_geometry.default_arc_depth_for_primitive(semantic_paths.CORES[component_id],self.arch_width)
     if component_id=="QUIRK_BEAD":
@@ -877,7 +879,7 @@ class CPC_PG_Settings(PropertyGroup):
         name="Architectural Component",
         description="Common architectural composition built from ordinary CPC parts",
         items=ARCHITECTURAL_COMPONENT_ITEMS,
-        default='OVOLO_FILLETS',
+        default='OVOLO_PROFILE',
         update=_update_arch_component_defaults,
     )
 
