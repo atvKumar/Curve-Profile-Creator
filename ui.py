@@ -371,7 +371,7 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text="0.5.0 development • G4.3.2 Equal Quirks", icon='INFO')
+        row.label(text="0.5.0 development • G4.3.3 Library Metadata", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
         addon = context.preferences.addons.get(__package__)
@@ -687,6 +687,10 @@ class CPC_PT_Main(Panel):
             suffix = f" • {', '.join(tags[:3])}" if tags else ""
             classification.label(text=f"{category}{suffix}", icon='BOOKMARKS')
 
+            if metadata.get("revision",1)>1 or metadata.get("derived_from"):
+                revision = box.row()
+                revision.enabled = False
+                revision.label(text=f"Revision {metadata.get('revision',1)}"+(" • Derived preset" if metadata.get("derived_from") else ""))
             source_bits = [value for value in (metadata.get("source_collection"), metadata.get("source_reference")) if value]
             if source_bits:
                 source_row = box.row()

@@ -75,3 +75,23 @@ The N-panel exposes the same checkbox and shared/independent dimensions.
 Semantic normalization enforces the constraint, and the existing path
 parameter persistence and uniform resize include it; no schema bump.
 Regression checks cover legacy, toggle, linked edits, resize, and routing.
+
+## G4.3.3 — Library metadata and provenance
+Load and successful Save retain a JSON metadata snapshot on the completed
+profile object, not the selected library item. Recommit retains the object.
+Save dialog inherits description, classification, tags and source fields;
+explicit blank values remain blank. Earlier scene objects with only a preset
+ID resolve a unique matching library document where available. No source
+geometry dependency and no change to recipe schema 13 or preset format 2.
+New presets have revision 1; Save New generates a fresh ID, increments the
+source revision, and records the immediate source ID in provenance. Following
+successful Save the scene snapshot advances to the new preset. Overwrite is
+opt-in with explicit confirmation, matches the source ID and file content,
+keeps its ID, original creation timestamp and parent provenance, increments
+revision, and regenerates the thumbnail. Stale, missing, or ambiguous sources
+cannot be overwritten. Source files are not modified by Load or Recommit.
+The existing metadata-only Edit Info operation keeps geometry and provenance.
+Tests: tests/g4_library_metadata.py (pure helper); Blender runtime check load
+KB244, change filter, edit/recommit, Save New, reload and save a further revision;
+verify metadata and identity. Test explicit clearing and confirmed overwrite,
+missing/stale source rejection, static profile and new unsourced profile.

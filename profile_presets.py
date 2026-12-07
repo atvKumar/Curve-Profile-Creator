@@ -196,6 +196,60 @@ def migrate_recipe_records(records, schema_version):
     return result
 
 
+def preset_provenance(document):
+    """Optional metadata, independent of the recipe and geometry schema."""
+    raw = document.get("provenance")
+    raw = raw if isinstance(raw, Mapping) else {}
+    try:
+        revision = max(1, int(raw.get("revision", 1)))
+    except (ValueError, TypeError, OverflowError):
+        revision = 1
+    return {"revision": revision, "derived_from": str(raw.get("derived_from") or "").strip()}
+
+
+def library_metadata_snapshot(document):
+    """Small self-contained snapshot; never carry a path or geometry dependency."""
+    classification = document.get("classification")
+    classification = classification if isinstance(classification, Mapping) else {}
+    source = document.get("source")
+    source = source if isinstance(source, Mapping) else {}
+    tags = classification.get("tags", [])
+    if isinstance(tags, str):
+        tags = [tag.strip() for tag in tags.replace(";", ",").split(",") if tag.strip()]
+    elif not isinstance(tags, (list, tuple)):
+        tags = []
+    return {
+        "preset_id": str(document.get("id") or "").strip(),
+        "name": str(document.get("name") or ""),
+        "description": str(document.get("description") or ""),
+        "category": str(classification.get("category") or ""),
+        "tags": [str(tag) for tag in tags],
+        **{"source_"+key: str(source.get(key) or "") for key in ("collection","reference","url","license")},
+        **preset_provenance(document),
+        "digest": stable_digest(document),
+    }
+
+
+def next_preset_identity(snapshot=None, *, overwrite_document=None):
+    """Return a new identity and provenance, or retain an explicitly replaced ID."""
+    snapshot = snapshot if isinstance(snapshot, Mapping) else {}
+    if overwrite_document is not None:
+        identity = str(overwrite_document.get("id") or "").strip()
+        if not identity or identity != str(snapshot.get("preset_id") or "").strip():
+            raise PresetFormatError("Overwrite source identity does not match")
+        previous = preset_provenance(overwrite_document)
+        provenance = {"revision": previous["revision"]+1}
+        if previous["derived_from"]:
+            provenance["derived_from"] = previous["derived_from"]
+        return identity, provenance
+    identity = str(snapshot.get("preset_id") or "").strip()
+    provenance = {"revision": 1}
+    if identity:
+        previous = preset_provenance({"provenance":snapshot})
+        provenance = {"revision": previous["revision"]+1, "derived_from":identity}
+    return new_preset_id(), provenance
+
+
 def validate_preset_document(data: Mapping) -> dict:
     if not isinstance(data, Mapping):
         raise PresetFormatError("Preset root must be a JSON object")

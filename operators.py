@@ -3,7 +3,7 @@ import math
 import uuid
 import bpy
 from bpy.types import Operator
-from bpy.props import EnumProperty, IntProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
 from mathutils import Matrix, Vector, geometry as mu_geometry
 from bpy_extras import view3d_utils
 
@@ -3285,6 +3285,12 @@ class CPC_OT_SaveUserProfile(Operator):
     source_reference: StringProperty(name="Source Reference", default="")
     source_url: StringProperty(name="Source URL", default="")
     source_license: StringProperty(name="Source License / Note", default="")
+    overwrite_source: BoolProperty(name="Overwrite source preset", description="Explicitly replace the source library file instead of saving a new revision", default=False)
+    confirm_overwrite: BoolProperty(name="Confirm replacement", description="I confirm replacing this source preset", default=False)
+    overwrite_token: StringProperty(options={'HIDDEN','SKIP_SAVE'},default="")
+    overwrite_name: StringProperty(options={'HIDDEN','SKIP_SAVE'},default="")
+    inherited_name: StringProperty(options={'HIDDEN','SKIP_SAVE'},default="")
+    inherited_revision: IntProperty(options={'HIDDEN','SKIP_SAVE'},default=0,min=0)
 
     @classmethod
     def poll(cls, context):
@@ -3309,15 +3315,23 @@ class CPC_OT_SaveUserProfile(Operator):
         if not source:
             return {'CANCELLED'}
         settings = _settings(context)
+        inherited = user_profiles.metadata_for_save(source,settings)
         self.preset_name = source.name
         current = user_profiles.category_filter_value(settings)
-        self.category = current if user_profiles.category_filter_is_real(settings) else ""
-        self.description = ""
-        self.tags = ""
-        self.source_collection = ""
-        self.source_reference = ""
-        self.source_url = ""
-        self.source_license = ""
+        self.category = inherited.get("category","") if inherited else (current if user_profiles.category_filter_is_real(settings) else "")
+        self.description = inherited.get("description","")
+        self.tags = ", ".join(inherited.get("tags",[]) or [])
+        self.source_collection = inherited.get("source_collection","")
+        self.source_reference = inherited.get("source_reference","")
+        self.source_url = inherited.get("source_url","")
+        self.source_license = inherited.get("source_license","")
+        self.inherited_name = inherited.get("name","") or inherited.get("preset_id","")
+        self.inherited_revision = int(inherited.get("revision",1)) if self.inherited_name else 0
+        self.overwrite_source = False
+        self.confirm_overwrite = False
+        candidate = user_profiles.overwrite_candidate(source,settings)
+        self.overwrite_token = candidate["token"] if candidate else ""
+        self.overwrite_name = candidate["document"].get("name","") if candidate else ""
         return context.window_manager.invoke_props_dialog(self, width=460)
 
     def draw(self, context):
@@ -3325,6 +3339,19 @@ class CPC_OT_SaveUserProfile(Operator):
         layout = self.layout
         layout.prop(self, "preset_name")
         layout.prop(self, "description")
+        if self.inherited_name:
+            box=layout.box()
+            box.label(text=f"Source preset: {self.inherited_name}")
+            box.label(text=f"Save revision {self.inherited_revision+1}")
+            if self.overwrite_token:
+                box.prop(self,"overwrite_source")
+                if self.overwrite_source:
+                    box.label(text=f"Replace: {self.overwrite_name}",icon='ERROR')
+                    box.prop(self,"confirm_overwrite")
+                else:
+                    box.label(text="Save New • source stays unchanged")
+            else:
+                box.label(text="Save New • source unavailable or changed")
 
         classification = layout.box()
         classification.label(text="Library Info", icon='ASSET_MANAGER')
@@ -3358,6 +3385,9 @@ class CPC_OT_SaveUserProfile(Operator):
         if not source:
             self.report({'ERROR'}, "No complete Curve profile is available")
             return {'CANCELLED'}
+        if self.overwrite_source and (not self.confirm_overwrite or not self.overwrite_token):
+            self.report({'ERROR'},"Confirm replacement of the source preset, or choose Save New")
+            return {'CANCELLED'}
         try:
             result = user_profiles.save_profile_preset(
                 source,
@@ -3371,6 +3401,7 @@ class CPC_OT_SaveUserProfile(Operator):
                 source_reference=self.source_reference,
                 source_url=self.source_url,
                 source_license=self.source_license,
+                overwrite_token=self.overwrite_token if self.overwrite_source else "",
             )
         except Exception as exc:
             self.report({'ERROR'}, f"Could not save User Profile: {exc}")
