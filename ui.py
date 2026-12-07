@@ -302,7 +302,7 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text="0.5.0 development • G2.2", icon='INFO')
+        row.label(text="0.5.0 development • G2.3", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
         addon = context.preferences.addons.get(__package__)
@@ -318,27 +318,61 @@ class CPC_PT_Main(Panel):
 
     def _draw_construction(self, layout, context, settings):
         box = layout.box()
-        box.label(text="Components", icon='CURVE_BEZCURVE')
+        header = box.row(align=True)
+        header.label(text="Components", icon='CURVE_BEZCURVE')
+        header.prop(settings, "palette_large_previews", text="Large", toggle=True)
         field = {'BASIC': 'parametric_part',
                  'CONSTRUCTED': 'constructed_shape',
                  'ARCH': 'arch_component'}[settings.construction_kind]
         part = getattr(settings, field)
         grid = box.grid_flow(row_major=True, columns=0, even_columns=True,
                              even_rows=True, align=True)
-        grid.scale_x = 1.3
-        grid.scale_y = 1.3
+        large = settings.palette_large_previews
+        # Native operator icons are drawn at Blender's normal icon size.
+        # Use actual large preview widgets in the gallery, with a native
+        # selection button under each preview (template_icon is display-only).
+        short_labels = {
+            'LINE': "Line", 'OVOLO': "Ovolo", 'CAVETTO': "Cavetto",
+            'TORUS': "Torus", 'CYMA_RECTA': "Cyma R.",
+            'CYMA_REVERSA': "Cyma Rev.", 'CHAMFER': "Chamfer",
+            'V_GROOVE': "V-Groove", 'REBATE': "Rebate",
+            'SINGLE_STEP': "1 Step", 'DOUBLE_STEP': "2 Steps",
+            'OVOLO_FILLETS': "Ovolo + F", 'CAVETTO_FILLETS': "Cove + F",
+            'CYMA_RECTA_FILLETS': "Cyma R + F", 'CYMA_REVERSA_FILLETS': "Rev. + F",
+            'FASCIA_OVOLO_FILLET': "Fascia + O", 'FASCIA_CAVETTO_FILLET': "Fascia + C",
+            'NOSE_COVE': "Nose/Cove", 'CLASSICAL_SCOTIA': "Scotia",
+        }
         for group, ident, label, _ in component_palette.VISIBLE_CATALOGUE:
             icon_id = component_palette.icon_id(ident)
-            op = grid.operator(
-                "cpc.select_palette_component",
-                text="" if icon_id else label,
-                icon_value=icon_id,
-                depress=(group == settings.construction_kind and ident == part),
-            )
+            selected = group == settings.construction_kind and ident == part
+            if large:
+                cell = grid.column(align=True)
+                if icon_id:
+                    image = cell.row(align=True)
+                    image.alignment = 'CENTER'
+                    image.template_icon(icon_value=icon_id, scale=2.6)
+                else:
+                    cell.label(text="Preview missing", icon='ERROR')
+                action = cell.row(align=True)
+                action.scale_y = 0.85
+                op = action.operator(
+                    "cpc.select_palette_component",
+                    text=short_labels.get(ident, label),
+                    depress=selected,
+                )
+            else:
+                # Compact mode remains a one-click icon-only tool palette.
+                op = grid.operator(
+                    "cpc.select_palette_component",
+                    text="" if icon_id else label,
+                    icon_value=icon_id,
+                    depress=selected,
+                )
             op.component_id = ident
-        # Keep both native Bezier actions available until Draw Profile is validated.
-        grid.operator("cpc.add_custom_bezier", text="", icon='CURVE_BEZCURVE')
-        grid.operator("cpc.adopt_bezier_part", text="", icon='OUTLINER_OB_CURVE')
+        # Keep both native Bezier actions reachable in either gallery mode.
+        row = box.row(align=True)
+        row.operator("cpc.add_custom_bezier", text="Add Bézier", icon='CURVE_BEZCURVE')
+        row.operator("cpc.adopt_bezier_part", text="Adopt Bézier", icon='OUTLINER_OB_CURVE')
 
         selected = component_palette.entry(part)
         box.label(text=selected[2] if selected else part)
