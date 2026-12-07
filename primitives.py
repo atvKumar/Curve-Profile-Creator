@@ -517,6 +517,7 @@ def update_object_geometry(
     propagate_connected=False,
     connection_tolerance=0.0005,
     anchor_index_override=None,
+    scotia_options=None,
 ):
     """Regenerate a placed parametric component while keeping its placed anchor fixed."""
     if not obj or obj.type != 'CURVE' or not obj.get("cpc_parametric"):
@@ -533,8 +534,11 @@ def update_object_geometry(
     if preserve_anchor:
         anchor_world = obj.matrix_world @ _endpoint_local(obj, anchor_index)
 
+    if primitive_id == "CLASSICAL_SCOTIA" and scotia_options is None:
+        scotia_options = json.loads(obj.get("cpc_parameters", "{}"))
     geometry = primitive_geometry.generate(
         primitive_id,
+        scotia_options=scotia_options,
         width=float(width),
         height=float(height),
         shape_mode=str(shape_mode),
@@ -598,7 +602,7 @@ def update_object_geometry(
 def create_object(
     primitive_id, width, height, shape_mode='CIRCLE', bias=0.5,
     fullness=1.0, concave_fullness=1.0, convex_fullness=1.0,
-    arc_construction_mode='FULLNESS', arc_depth=None,
+    arc_construction_mode='FULLNESS', arc_depth=None, scotia_options=None,
 ):
     semantic_arc_depth = (
         float(arc_depth)
@@ -607,6 +611,7 @@ def create_object(
     )
     geometry = primitive_geometry.generate(
         primitive_id,
+        scotia_options=scotia_options,
         width=width,
         height=height,
         shape_mode=shape_mode,

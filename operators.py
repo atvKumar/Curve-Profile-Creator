@@ -464,6 +464,7 @@ def _restore_recipe_parts(context, profile, *, placement_matrix=None):
                     concave_fullness=float(params.get("concave_fullness", 1.0)),
                     convex_fullness=float(params.get("convex_fullness", 1.0)),
                     arc_construction_mode=str(params.get("arc_construction_mode", "ARC_DEPTH")),
+                    scotia_options=params,
                     arc_depth=float(params.get(
                         "arc_depth",
                         primitive_geometry.default_arc_depth_for_primitive(

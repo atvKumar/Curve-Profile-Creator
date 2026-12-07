@@ -15,7 +15,7 @@ from bpy.types import AddonPreferences, PropertyGroup
 
 from .architectural_recipes import ARCHITECTURAL_COMPONENT_ITEMS, EXTENSION_DIRECTION_ITEMS
 from .constructed_shapes import CONSTRUCTED_SHAPE_ITEMS
-from . import compound_geometry, primitive_geometry, profile_transforms, user_profiles
+from . import compound_geometry, primitive_geometry, profile_transforms, user_profiles, scotia_geometry
 
 
 def _profile_poll(_self, obj):
@@ -611,7 +611,13 @@ def _update_arch_component_defaults(self, _context):
             # Height/3 gives lower:upper radius = 2:1, a canonical compass
             # starting proportion while remaining directly editable through W/H.
             self.arch_arc_construction_mode = 'ARC_DEPTH'
-            self.arch_width = max(float(self.arch_height) / 3.0, 0.0001)
+            height = float(self.arch_height)
+            optical = self.arch_scotia_mode == 'OPTICAL'
+            self.arch_width = max(height * (.25 if optical else 1.0/3.0), 0.0001)
+            if optical:
+                defaults = scotia_geometry.normalize(height, {"scotia_mode":"OPTICAL"})
+                for key in scotia_geometry.COORD_KEYS + scotia_geometry.TENSION_KEYS:
+                    setattr(self, "arch_"+key, defaults[key])
             self.arch_fullness = 1.0
             self.arch_secondary_fullness = 1.0
         except Exception:
@@ -851,6 +857,13 @@ class CPC_PG_Settings(PropertyGroup):
         update=_update_arch_component_defaults,
     )
 
+    arch_scotia_mode: EnumProperty(name="Scotia Construction", items=scotia_geometry.MODE_ITEMS, default='OPTICAL')
+    arch_scotia_p1_x: FloatProperty(name="P1 X", default=0.00321, unit='LENGTH', precision=5, soft_max=1.0)
+    arch_scotia_p1_y: FloatProperty(name="P1 Y", default=0.00087, min=0.0, unit='LENGTH', precision=5, soft_max=1.0)
+    arch_scotia_p2_x: FloatProperty(name="P2 X", default=-0.0027, unit='LENGTH', precision=5, soft_max=1.0)
+    arch_scotia_p2_y: FloatProperty(name="P2 Y", default=0.02652, min=0.0, unit='LENGTH', precision=5, soft_max=1.0)
+    arch_scotia_start_tension: FloatProperty(name="Start Tension", default=0.95, min=0.05, max=2.0, precision=3)
+    arch_scotia_end_tension: FloatProperty(name="End Tension", default=0.75, min=0.05, max=2.0, precision=3)
     arch_width: FloatProperty(name="Width", default=0.030, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_height: FloatProperty(name="Height", default=0.030, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_fullness: FloatProperty(name="Fullness", default=1.0, min=0.2, max=1.8, precision=2)
@@ -1314,6 +1327,13 @@ def register():
     # Packed public parameter surface for built-in Architectural Components.
     # Only the controller object in an instance owns meaningful values; selecting
     # any child resolves back to that controller in the UI.
+    bpy.types.Object.cpc_arch_scotia_mode = EnumProperty(name="Scotia Construction", items=scotia_geometry.MODE_ITEMS, default='CLASSICAL', update=_update_arch_component)
+    bpy.types.Object.cpc_arch_scotia_p1_x = FloatProperty(name="P1 X", default=0.00321, unit='LENGTH', precision=5, soft_max=1.0, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_scotia_p1_y = FloatProperty(name="P1 Y", default=0.00087, min=0.0, unit='LENGTH', precision=5, soft_max=1.0, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_scotia_p2_x = FloatProperty(name="P2 X", default=-0.0027, unit='LENGTH', precision=5, soft_max=1.0, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_scotia_p2_y = FloatProperty(name="P2 Y", default=0.02652, min=0.0, unit='LENGTH', precision=5, soft_max=1.0, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_scotia_start_tension = FloatProperty(name="Start Tension", default=0.95, min=0.05, max=2.0, precision=3, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_scotia_end_tension = FloatProperty(name="End Tension", default=0.75, min=0.05, max=2.0, precision=3, update=_update_arch_component)
     bpy.types.Object.cpc_arch_width = FloatProperty(name="Width", default=0.030, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_height = FloatProperty(name="Height", default=0.030, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_fullness = FloatProperty(name="Fullness", default=1.0, min=0.2, max=1.8, precision=2, update=_update_arch_component)
@@ -1419,6 +1439,13 @@ def unregister():
         "cpc_arch_fullness",
         "cpc_arch_height",
         "cpc_arch_width",
+        "cpc_arch_scotia_mode",
+        "cpc_arch_scotia_p1_x",
+        "cpc_arch_scotia_p1_y",
+        "cpc_arch_scotia_p2_x",
+        "cpc_arch_scotia_p2_y",
+        "cpc_arch_scotia_start_tension",
+        "cpc_arch_scotia_end_tension",
         "cpc_param_convex_fullness",
         "cpc_param_concave_fullness",
         "cpc_param_fullness",

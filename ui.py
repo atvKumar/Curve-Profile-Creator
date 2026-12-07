@@ -215,31 +215,42 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
             prop("secondary_fullness", "Cove Fullness")
 
     if component_id == 'CLASSICAL_SCOTIA':
-        prop("arc_construction_mode", "Construction")
+        prop("scotia_mode", "Scotia Construction")
         row = layout.row(align=True)
         row.prop(owner, prefix + "width", text="Projection")
         row.prop(owner, prefix + "height", text="Height")
-        try:
-            solution = compound_geometry.solve_classical_scotia(
-                float(getattr(owner, prefix + "height")),
-                float(getattr(owner, prefix + "width")),
-            )
-            info = layout.row()
-            info.enabled = False
-            info.label(text=f"Lower : Upper radius = {solution.radius_ratio:.2f} : 1")
-        except Exception:
-            pass
-        if getattr(owner, prefix + "arc_construction_mode") == 'FULLNESS':
+        if getattr(owner, prefix+"scotia_mode") == 'OPTICAL':
+            for point in ("p1", "p2"):
+                row = layout.row(align=True)
+                row.prop(owner, prefix+"scotia_"+point+"_x", text=point.upper()+" X")
+                row.prop(owner, prefix+"scotia_"+point+"_y", text=point.upper()+" Y")
             row = layout.row(align=True)
-            row.prop(owner, prefix + "fullness", text="Upper Fullness")
-            row.prop(owner, prefix + "secondary_fullness", text="Lower Fullness")
-            info = layout.row()
-            info.enabled = False
-            info.label(text="Optical shaping • endpoints and G1 tangent preserved")
+            row.prop(owner, prefix+"scotia_start_tension", text="Start Tension")
+            row.prop(owner, prefix+"scotia_end_tension", text="End Tension")
+            layout.label(text="C2 spline • 2 XY control points")
+            if prefix == "cpc_arch_":
+                try:
+                    import json
+                    warning = json.loads(owner.get("cpc_parameters", "{}")).get("scotia_warning", "")
+                    if warning:
+                        layout.label(text=warning, icon='ERROR')
+                except Exception:
+                    pass
         else:
-            info = layout.row()
-            info.enabled = False
-            info.label(text="Two exact quarter circles • centres aligned • G1 join")
+            prop("arc_construction_mode", "Construction")
+            try:
+                solution = compound_geometry.solve_classical_scotia(
+                    float(getattr(owner, prefix+"height")),
+                    float(getattr(owner, prefix+"width")))
+                layout.label(text=f"Lower : Upper radius = {solution.radius_ratio:.2f} : 1")
+            except Exception:
+                pass
+            if getattr(owner, prefix+"arc_construction_mode") == 'FULLNESS':
+                row = layout.row(align=True)
+                row.prop(owner, prefix+"fullness", text="Upper Fullness")
+                row.prop(owner, prefix+"secondary_fullness", text="Lower Fullness")
+            else:
+                layout.label(text="Two quarter circles • G1 join")
 
     if component_id == 'SINGLE_STEP':
         row = layout.row(align=True)
@@ -310,7 +321,7 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text="0.5.0 development • G4.1", icon='INFO')
+        row.label(text="0.5.0 development • G4.2 Scotia", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
         addon = context.preferences.addons.get(__package__)

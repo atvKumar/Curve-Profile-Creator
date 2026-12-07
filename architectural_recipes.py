@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import math
 from typing import Dict, List, Tuple
 
-from . import compound_geometry, constructed_shapes, primitive_geometry
+from . import compound_geometry, constructed_shapes, primitive_geometry, scotia_geometry
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,7 @@ ARCHITECTURAL_COMPONENT_ITEMS = (
     ('FASCIA_CAVETTO_FILLET', "Fascia + Cavetto + Fillet", "Flat fascia flowing into a cavetto and terminating fillet"),
     ('NOSE_COVE', "Nose + Cove", "Half-round nose joined to a concave cove"),
     ('SIMPLE_SCOTIA', "Simple Scotia", "Practical deep concave scotia using the CPC cavetto kernel"),
-    ('CLASSICAL_SCOTIA', "Classical Scotia", "Two tangent quarter-circle hollows of unequal radius"),
+    ('CLASSICAL_SCOTIA', "Scotia", "Classical two-radius or Compound Optical C2 hollow"),
 )
 
 # Existing packed IDs remain stable until the catalogue/data migration.
@@ -167,16 +167,19 @@ def normalize_parameters(component_id: str, values=None) -> Dict[str, float | bo
         p["bias"] = solution.bias
 
     if component_id == 'CLASSICAL_SCOTIA':
-        # Classical Scotia exposes total Height and the lower run-out beyond
-        # the upper endpoint.  Height/3 is the exact 2:1 lower:upper radius
-        # form and is the canonical default when no projection was supplied.
-        if not has_width:
-            p["width"] = p["height"] / 3.0
-        # Keep projection below Height so both quarter-circle radii stay
-        # positive even when a typed value overshoots during placement.
-        p["width"] = min(p["width"], p["height"] * 0.95)
+        p.update(scotia_geometry.normalize(p["height"], values))
+        if p["scotia_mode"] == "OPTICAL":
+            if not has_width:
+                p["width"] = p["height"] * .25
+        else:
+            if not has_width:
+                p["width"] = p["height"] / 3.0
+            p["width"] = min(p["width"], p["height"] * .95)
         p["fullness"] = _factor(p.get("fullness"))
         p["secondary_fullness"] = _factor(p.get("secondary_fullness"))
+    else:
+        for key in scotia_geometry.OPTION_KEYS:
+            p.pop(key, None)
 
     if component_id in DIRECTIONAL_COMPONENTS:
         # Missing fields in pre-G4 recipes mean tangent continuation, not
@@ -218,6 +221,9 @@ def scale_length_parameters(component_id: str, values, factor: float) -> Dict[st
     scaled = dict(source)
     for key in LENGTH_PARAMETER_KEYS:
         scaled[key] = max(float(source[key]) * factor, 1.0e-6)
+    if component_id == "CLASSICAL_SCOTIA":
+        for key in scotia_geometry.COORD_KEYS:
+            scaled[key] = float(source[key]) * factor
     return normalize_parameters(component_id, scaled)
 
 
@@ -300,6 +306,7 @@ def build_recipe(component_id: str, values=None) -> List[RecipePart]:
             # these semantically as Upper / Lower Fullness.
             "concave_fullness": p["fullness"],
             "convex_fullness": p["secondary_fullness"],
+            **{key:p[key] for key in scotia_geometry.OPTION_KEYS},
         })]
     if component_id in constructed_shapes.CONSTRUCTED_IDS:
         return [
@@ -328,6 +335,7 @@ def _geometry_from_part(part: RecipePart):
     p = part.parameters
     return primitive_geometry.generate(
         part.primitive_id,
+        scotia_options=p,
         width=float(p.get("width", 0.05)),
         height=float(p.get("height", 0.025)),
         shape_mode=str(p.get("shape_mode", "CIRCLE")),

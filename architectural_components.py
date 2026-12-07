@@ -5,7 +5,7 @@ import uuid
 import bpy
 from mathutils import Matrix, Vector
 
-from . import architectural_recipes, constructed_shapes, junctions, library, primitives
+from . import architectural_recipes, constructed_shapes, junctions, library, primitives, scotia_geometry
 
 
 def scene_parameters(settings, component_id=None):
@@ -41,6 +41,7 @@ def scene_parameters(settings, component_id=None):
         "tread2": settings.arch_tread2,
         "rise2": settings.arch_rise2,
         "equal_steps": settings.arch_equal_steps,
+        **{key:getattr(settings, "arch_"+key) for key in scotia_geometry.OPTION_KEYS},
     })
 
 
@@ -115,6 +116,7 @@ def refresh_preview(proxy, parts, component_id, params):
             convex_fullness=float(p.get("convex_fullness", 1.0)),
             arc_construction_mode=str(p.get("arc_construction_mode", "FULLNESS")),
             arc_depth=float(p.get("arc_depth", 0.01)),
+            scotia_options=p,
             preserve_anchor=False,
             propagate_connected=False,
         )
@@ -153,6 +155,7 @@ def create_preview(context, component_id, params):
             convex_fullness=float(p.get("convex_fullness", 1.0)),
             arc_construction_mode=str(p.get("arc_construction_mode", "FULLNESS")),
             arc_depth=float(p.get("arc_depth", 0.01)),
+            scotia_options=p,
         )
         library.relink_object(obj, coll)
         obj.name = f"CPC_{label.replace(' ', '_').replace('/', '_')}_{index + 1:02d}"
@@ -233,6 +236,7 @@ def _params_from_controller(controller):
         "tread2": controller.cpc_arch_tread2,
         "rise2": controller.cpc_arch_rise2,
         "equal_steps": controller.cpc_arch_equal_steps,
+        **{key:getattr(controller, "cpc_arch_"+key) for key in scotia_geometry.OPTION_KEYS},
     })
 
 
@@ -272,6 +276,9 @@ def _set_controller_rna(controller, params):
         controller.cpc_arch_tread2 = float(params["tread2"])
         controller.cpc_arch_rise2 = float(params["rise2"])
         controller.cpc_arch_equal_steps = bool(params["equal_steps"])
+        if "scotia_mode" in params:
+            for key in scotia_geometry.OPTION_KEYS:
+                setattr(controller, "cpc_arch_"+key, params[key])
     finally:
         controller["_cpc_arch_initializing"] = False
 
@@ -402,6 +409,7 @@ def _update_constructed_geometry(parts, old_layout, new_layout, *, anchor_index,
             convex_fullness=float(p.get("convex_fullness", 1.0)),
             arc_construction_mode=str(p.get("arc_construction_mode", "FULLNESS")),
             arc_depth=float(p.get("arc_depth", 0.01)),
+            scotia_options=p,
             preserve_anchor=True,
             propagate_connected=False,
             anchor_index_override=anchor_index,
@@ -549,6 +557,7 @@ def update_instance(controller, context=None):
                     convex_fullness=float(p.get("convex_fullness", 1.0)),
                     arc_construction_mode=str(p.get("arc_construction_mode", "FULLNESS")),
                     arc_depth=float(p.get("arc_depth", 0.01)),
+                    scotia_options=p,
                     preserve_anchor=True,
                     propagate_connected=False,
                     anchor_index_override=group_anchor,
