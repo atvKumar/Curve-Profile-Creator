@@ -5,7 +5,7 @@ import uuid
 import bpy
 from mathutils import Matrix, Vector
 
-from . import architectural_recipes, constructed_shapes, junctions, library, primitives, scotia_geometry
+from . import architectural_recipes, constructed_shapes, junctions, library, primitives, scotia_geometry, semantic_paths
 
 
 def scene_parameters(settings, component_id=None):
@@ -41,7 +41,7 @@ def scene_parameters(settings, component_id=None):
         "tread2": settings.arch_tread2,
         "rise2": settings.arch_rise2,
         "equal_steps": settings.arch_equal_steps,
-        **{key:getattr(settings, "arch_"+key) for key in scotia_geometry.OPTION_KEYS},
+        **{key:getattr(settings, "arch_"+key) for key in scotia_geometry.OPTION_KEYS+semantic_paths.KEYS},
     })
 
 
@@ -236,7 +236,7 @@ def _params_from_controller(controller):
         "tread2": controller.cpc_arch_tread2,
         "rise2": controller.cpc_arch_rise2,
         "equal_steps": controller.cpc_arch_equal_steps,
-        **{key:getattr(controller, "cpc_arch_"+key) for key in scotia_geometry.OPTION_KEYS},
+        **{key:getattr(controller, "cpc_arch_"+key) for key in scotia_geometry.OPTION_KEYS+semantic_paths.KEYS},
     })
 
 
@@ -276,6 +276,9 @@ def _set_controller_rna(controller, params):
         controller.cpc_arch_tread2 = float(params["tread2"])
         controller.cpc_arch_rise2 = float(params["rise2"])
         controller.cpc_arch_equal_steps = bool(params["equal_steps"])
+        if "path_kind" in params:
+            for key in semantic_paths.KEYS:
+                setattr(controller,"cpc_arch_"+key,params[key])
         if "scotia_mode" in params:
             for key in scotia_geometry.OPTION_KEYS:
                 setattr(controller, "cpc_arch_"+key, params[key])
@@ -498,6 +501,8 @@ def update_instance(controller, context=None):
                 focus_world_before = library.object_endpoint_world(focus_obj, focus_anchor).copy()
 
         group_anchor = 1 if int(controller.get("cpc_arch_anchor_index", 0)) else 0
+        if component_id in semantic_paths.IDS and focus_obj is not None:
+            group_anchor=focus_anchor
         ordered_pairs = list(zip(parts, recipe))
         if group_anchor:
             ordered_pairs.reverse()
@@ -525,7 +530,7 @@ def update_instance(controller, context=None):
         # path. Constructed Shapes additionally update recipe-derived LINE base
         # orientations from canonical local points; no +/-90/180 constants are
         # authoritative.
-        directional = component_id in architectural_recipes.DIRECTIONAL_COMPONENTS and any(
+        directional = component_id in architectural_recipes.DIRECTIONAL_COMPONENTS and component_id not in semantic_paths.IDS and any(
             value.get(key, "TANGENT") != "TANGENT"
             for value in (params, previous_params)
             for key in ("start_direction", "end_direction")

@@ -1,0 +1,146 @@
+"""Pure, single native Bezier path generators; no Blender dependency."""
+import json
+import math
+
+CORES={"OVOLO_PROFILE":"OVOLO","CAVETTO_PROFILE":"CAVETTO",
+       "CYMA_RECTA_PROFILE":"CYMA_RECTA","CYMA_REVERSA_PROFILE":"CYMA_REVERSA","TORUS_PROFILE":"TORUS"}
+ITEMS=tuple((k,v.replace("_"," ").title(),"Optional independent end extensions") for k,v in CORES.items())+(
+    ("QUIRK_BEAD","Quirk Bead","Convex bead with optional recessed quirks"),
+    ("STEP_PROFILE","Step","Variable step count with independent treads and rises and nosing"),)
+IDS=frozenset(k for k,_,_ in ITEMS)
+NOSES=(("NONE","None","Plain step"),("SQUARE","Square","Square projecting nose"),
+       ("ROUND","Half Round","Half-elliptic nose"),("OVOLO","Ovolo","Quarter-elliptic nose"))
+QUIRKS=(("BOTH","Double","Both quirks"),("START","Start","Start quirk"),
+        ("END","End","End quirk"),("NONE","None","Plain bead"))
+DEFAULTS={"start_enabled":False,"end_enabled":False,"step_count":2,"step_index":1,
+          "step_overrides":"{}","nose_mode":"NONE","nose_projection":.004,"nose_depth":.004,
+          "quirk_mode":"BOTH","quirk_start_width":.003,"quirk_end_width":.003,
+          "quirk_start_depth":.002,"quirk_end_depth":.002}
+KEYS=tuple(DEFAULTS)
+LENGTH_KEYS=("nose_projection","nose_depth","quirk_start_width","quirk_end_width",
+             "quirk_start_depth","quirk_end_depth")
+
+def positive(x,fallback=.001):
+    try:
+        x=float(x)
+        return max(x,1e-6) if math.isfinite(x) else fallback
+    except (ValueError,TypeError,OverflowError): return fallback
+
+def bounded(x,default,maximum):
+    try: return min(maximum,max(1,int(round(float(x)))))
+    except (ValueError,TypeError,OverflowError): return default
+
+def overrides(raw):
+    try:
+        raw=json.loads(raw) if isinstance(raw,str) else raw
+        if not isinstance(raw,dict): return {}
+        return {str(int(i)):[positive(pair[0],.02),positive(pair[1],.015)]
+                for i,pair in raw.items() if 1<=int(i)<=64 and isinstance(pair,(list,tuple)) and len(pair)==2}
+    except (ValueError,TypeError,OverflowError): return {}
+
+def normalize(values):
+    p=dict(DEFAULTS);p.update({key:values[key] for key in KEYS if key in values})
+    for key in LENGTH_KEYS: p[key]=positive(p[key],DEFAULTS[key])
+    p["step_count"]=bounded(p["step_count"],2,64)
+    p["step_index"]=bounded(p["step_index"],1,p["step_count"])
+    p["step_overrides"]=json.dumps(overrides(p["step_overrides"]),sort_keys=True)
+    for key,items in (("nose_mode",NOSES),("quirk_mode",QUIRKS)):
+        if p[key] not in {i[0] for i in items}: p[key]=DEFAULTS[key]
+    for key in ("start_enabled","end_enabled"): p[key]=bool(p[key])
+    return p
+
+def step_size(p,i=None):
+    default=(positive(p.get("tread1",.02)),positive(p.get("rise1",.015)))
+    if p.get("equal_steps",True): return default
+    return tuple(overrides(p.get("step_overrides","{}")).get(str(p.get("step_index",1) if i is None else i),default))
+
+def edit(p,key,value):
+    p=dict(p)
+    if key in ("step_tread","step_rise"):
+        j=0 if key=="step_tread" else 1
+        if p.get("equal_steps",True): p[("tread1","rise1")[j]]=positive(value)
+        else:
+            data=overrides(p["step_overrides"]);pair=list(step_size(p));pair[j]=positive(value)
+            data[str(p["step_index"])]=pair;p["step_overrides"]=json.dumps(data,sort_keys=True)
+    else: p[key]=value
+    return p
+
+def scale_options(p,factor):
+    for key in LENGTH_KEYS: p[key]*=factor
+    p["step_overrides"]=json.dumps({i:[a*factor,b*factor] for i,(a,b) in overrides(p["step_overrides"]).items()},sort_keys=True)
+
+def line(out,a,b):
+    from .primitive_geometry import CubicSegment
+    if math.dist(a,b)>1e-10:
+        out.append(CubicSegment(a,tuple(x+(y-x)/3 for x,y in zip(a,b)),
+                    tuple(x+2*(y-x)/3 for x,y in zip(a,b)),b))
+
+def map_span(s,fn):
+    from .primitive_geometry import CubicSegment
+    return CubicSegment(*(fn(q) for q in (s.p0,s.h0,s.h1,s.p1)))
+
+def direction(mode,angle,t):
+    if mode=="CUSTOM": return (math.cos(angle),math.sin(angle))
+    return {"NEG_X":(-1.,0.),"POS_X":(1.,0.),"NEG_Y":(0.,-1.),"POS_Y":(0.,1.)}.get(mode,t)
+
+def generate(kind,values):
+    from . import primitive_geometry as g
+    p=dict(values);p.update(normalize(p));out=[]
+    if kind in CORES:
+        core=g.generate(CORES[kind],width=p["width"],height=p["height"],
+                        shape_mode=p.get("shape_mode","ELLIPSE"),bias=p["bias"],
+                        fullness=p["fullness"],concave_fullness=p["concave_fullness"],
+                        convex_fullness=p["convex_fullness"],arc_construction_mode=p["arc_construction_mode"],
+                        arc_depth=p["arc_depth"])
+        a,z=core.segments[0].p0,core.segments[-1].p1
+        ds=direction(p.get("start_direction","NEG_X"),p.get("start_angle",math.pi),tuple(-x for x in core.start_tangent))
+        de=direction(p.get("end_direction","POS_X"),p.get("end_angle",0.),core.end_tangent)
+        start=tuple(a[i]+ds[i]*p["fillet_a"] for i in (0,1)) if p["start_enabled"] else a
+        end=tuple(z[i]+de[i]*p["fillet_b"] for i in (0,1)) if p["end_enabled"] else z
+        line(out,start,a);out.extend(core.segments);line(out,z,end)
+        out=[map_span(s,lambda q:tuple(q[i]-start[i] for i in (0,1))) for s in out]
+    elif kind=="QUIRK_BEAD":
+        start=p["quirk_mode"] in ("START","BOTH");end=p["quirk_mode"] in ("END","BOTH")
+        y=p["quirk_start_width"] if start else 0.
+        if start:
+            d=p["quirk_start_depth"];pts=((0.,0.),(-d,0.),(-d,y),(0.,y))
+            for a,b in zip(pts,pts[1:]): line(out,a,b)
+        core=g.generate("TORUS",width=p["width"],height=p["arc_depth"],arc_construction_mode="ARC_DEPTH",arc_depth=p["arc_depth"])
+        out.extend(map_span(s,lambda q:(q[1],q[0]+y)) for s in core.segments)
+        y+=p["width"]
+        if end:
+            d,w=p["quirk_end_depth"],p["quirk_end_width"];pts=((0.,y),(-d,y),(-d,y+w),(0.,y+w))
+            for a,b in zip(pts,pts[1:]): line(out,a,b)
+    elif kind=="STEP_PROFILE":
+        x=y=0.
+        for i in range(1,p["step_count"]+1):
+            tread,rise=step_size(p,i);nx,ny=x+tread,y+rise
+            line(out,(x,y),(nx,y));mode=p["nose_mode"]
+            if mode=="NONE": line(out,(nx,y),(nx,ny))
+            else:
+                proj=min(p["nose_projection"],tread*.45);depth=min(p["nose_depth"],rise*.9)
+                bottom=(nx,ny-depth);top=(nx,ny)
+                line(out,(nx,y),bottom)
+                if mode=="SQUARE":
+                    pts=(bottom,(nx-proj,ny-depth),(nx-proj,ny),top)
+                    for a,b in zip(pts,pts[1:]): line(out,a,b)
+                elif mode=="ROUND":
+                    center=(nx,ny-depth*.5)
+                    for a,b in ((-math.pi/2,-math.pi),(-math.pi,-3*math.pi/2)):
+                        out.append(g.cubic_ellipse_arc(center,proj,depth*.5,a,b))
+                else:
+                    line(out,bottom,(nx-proj,ny-depth))
+                    out.append(g.cubic_ellipse_arc((nx,ny-depth),proj,depth,math.pi,math.pi/2))
+            x,y=nx,ny
+    else: raise ValueError("Unknown semantic path: "+str(kind))
+    pinned=[]
+    for s in out:
+        if pinned:
+            a=pinned[-1].p1
+            if math.dist(a,s.p0)>1e-8: raise ValueError("Disconnected semantic path")
+            delta=tuple(a[i]-s.p0[i] for i in (0,1))
+            s=g.CubicSegment(a,tuple(s.h0[i]+delta[i] for i in (0,1)),s.h1,s.p1)
+        pinned.append(s)
+    p["path_kind"]=kind
+    return g._geometry("SEMANTIC_PATH",dict((key,label) for key,label,_ in ITEMS)[kind],pinned,
+                       start_join="HARD",end_join="HARD",parameters=p,construction="SEMANTIC_PATH_V1")

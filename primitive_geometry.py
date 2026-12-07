@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import math
 from typing import Dict, Sequence, Tuple
 
-from . import compound_geometry, scotia_geometry
+from . import compound_geometry, scotia_geometry, semantic_paths
 
 Point2 = Tuple[float, float]
 
@@ -760,6 +760,13 @@ def generate(
     arc_depth: float | None = None,
     scotia_options=None,
 ) -> PrimitiveGeometry:
+    if primitive_id == "SEMANTIC_PATH":
+        options=dict(scotia_options or {})
+        options.update(width=width,height=height,shape_mode=shape_mode,bias=bias,
+                       fullness=fullness,concave_fullness=concave_fullness,convex_fullness=convex_fullness,
+                       arc_construction_mode=arc_construction_mode,
+                       arc_depth=arc_depth if arc_depth is not None else default_arc_depth(width))
+        return semantic_paths.generate(options.get("path_kind"),options)
     if primitive_id == "LINE":
         return make_line(width)
     if primitive_id == "OVOLO":

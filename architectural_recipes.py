@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import math
 from typing import Dict, List, Tuple
 
-from . import compound_geometry, constructed_shapes, primitive_geometry, scotia_geometry
+from . import compound_geometry, constructed_shapes, primitive_geometry, scotia_geometry, semantic_paths
 
 
 @dataclass(frozen=True)
@@ -39,14 +39,14 @@ ARCHITECTURAL_COMPONENT_ITEMS = (
     ('NOSE_COVE', "Nose + Cove", "Half-round nose joined to a concave cove"),
     ('SIMPLE_SCOTIA', "Simple Scotia", "Practical deep concave scotia using the CPC cavetto kernel"),
     ('CLASSICAL_SCOTIA', "Scotia", "Classical two-radius or Compound Optical C2 hollow"),
-)
+) + semantic_paths.ITEMS
 
 # Existing packed IDs remain stable until the catalogue/data migration.
 DIRECTIONAL_COMPONENTS = frozenset({
     'OVOLO_FILLETS', 'CAVETTO_FILLETS',
     'CYMA_RECTA_FILLETS', 'CYMA_REVERSA_FILLETS',
     'FASCIA_OVOLO_FILLET', 'FASCIA_CAVETTO_FILLET',
-})
+}) | frozenset(semantic_paths.CORES)
 EXTENSION_DIRECTION_ITEMS = (
     ('NEG_X', "-X / Left", "Extend away from the core towards local negative X"),
     ('POS_X', "+X / Right", "Extend away from the core towards local positive X"),
@@ -58,7 +58,7 @@ EXTENSION_DIRECTION_ITEMS = (
 _DIRECTIONS = frozenset(item[0] for item in EXTENSION_DIRECTION_ITEMS)
 FILLET_PAIR_COMPONENTS = frozenset({
     'OVOLO_FILLETS', 'CAVETTO_FILLETS', 'CYMA_RECTA_FILLETS', 'CYMA_REVERSA_FILLETS',
-})
+}) | frozenset(semantic_paths.CORES)
 # Cycle in angular order so each press turns the extension by a quarter turn,
 # followed by the geometry-derived tangent mode. Custom stays a panel option.
 DIRECTION_CYCLE = ("NEG_X", "POS_Y", "POS_X", "NEG_Y", "TANGENT")
@@ -85,6 +85,10 @@ def extension_shortcut_lines(params, component_id):
         lengths += " • Q Equal " + ("On" if params.get("equal_fillets", True) else "Off")
     else:
         lengths = "F Fascia • J End Fillet"
+    if component_id in semantic_paths.CORES:
+        lengths += " • U/I toggle ends"
+        start += " on" if params.get("start_enabled") else " off"
+        end += " on" if params.get("end_enabled") else " off"
     return [lengths, f"G Start {start} • B End {end} • Shift reverse"]
 
 
@@ -182,9 +186,9 @@ def normalize_parameters(component_id: str, values=None) -> Dict[str, float | bo
         p["bias"] = 0.5
 
     cyma_orientation = None
-    if component_id == 'CYMA_RECTA_FILLETS':
+    if component_id in {'CYMA_RECTA_FILLETS','CYMA_RECTA_PROFILE'}:
         cyma_orientation = "RECTA"
-    elif component_id == 'CYMA_REVERSA_FILLETS':
+    elif component_id in {'CYMA_REVERSA_FILLETS','CYMA_REVERSA_PROFILE'}:
         cyma_orientation = "REVERSA"
     if cyma_orientation and p["arc_construction_mode"] == "ARC_DEPTH":
         if not has_arc_depth:
@@ -212,12 +216,23 @@ def normalize_parameters(component_id: str, values=None) -> Dict[str, float | bo
         for key in scotia_geometry.OPTION_KEYS:
             p.pop(key, None)
 
+    if component_id in semantic_paths.IDS:
+        p.update(semantic_paths.normalize(values))
+        p["path_kind"]=component_id
+        p["shape_mode"]=str(values.get("shape_mode","ELLIPSE"))
+        if component_id=="QUIRK_BEAD":
+            if not has_width: p["width"]=.020
+            if not has_arc_depth: p["arc_depth"]=p["width"]*.5
+        if component_id=="TORUS_PROFILE" and not has_arc_depth: p["arc_depth"]=p["width"]*.5
+    else:
+        for key in semantic_paths.KEYS+("path_kind",): p.pop(key,None)
     if component_id in DIRECTIONAL_COMPONENTS:
         # Missing fields in pre-G4 recipes mean tangent continuation, not
         # the new creation defaults. Never silently reinterpret legacy curves.
         for side in ("start", "end"):
             key = side + "_direction"
-            direction = str(p.get(key, "TANGENT")).upper()
+            default=("NEG_X" if side=="start" else "POS_X") if component_id in semantic_paths.CORES else "TANGENT"
+            direction = str(p.get(key, default)).upper()
             p[key] = direction if direction in _DIRECTIONS else "TANGENT"
             key = side + "_angle"
             try:
@@ -255,6 +270,7 @@ def scale_length_parameters(component_id: str, values, factor: float) -> Dict[st
     if component_id == "CLASSICAL_SCOTIA":
         for key in scotia_geometry.COORD_KEYS:
             scaled[key] = float(source[key]) * factor
+    if component_id in semantic_paths.IDS: semantic_paths.scale_options(scaled,factor)
     return normalize_parameters(component_id, scaled)
 
 
@@ -293,6 +309,8 @@ def build_recipe(component_id: str, values=None) -> List[RecipePart]:
             },
         )
 
+    if component_id in semantic_paths.IDS:
+        return [RecipePart("SEMANTIC_PATH",component_id.lower(),p)]
     if component_id == 'OVOLO_FILLETS':
         return [line(p["fillet_a"], "fillet"), quarter("OVOLO", "ovolo"), line(p["fillet_b"], "fillet")]
     if component_id == 'CAVETTO_FILLETS':
@@ -454,7 +472,7 @@ def layout_recipe(component_id: str, values=None) -> List[LaidOutPart]:
         return laid_out
 
     recipe = build_recipe(component_id, normalized)
-    if component_id in DIRECTIONAL_COMPONENTS:
+    if component_id in DIRECTIONAL_COMPONENTS and component_id not in semantic_paths.IDS:
         # Use the original layout for legacy tangent/tangent recipes.
         if (normalized["start_direction"], normalized["end_direction"]) != ("TANGENT", "TANGENT"):
             return _directional_layout(recipe, normalized)

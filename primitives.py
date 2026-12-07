@@ -534,7 +534,7 @@ def update_object_geometry(
     if preserve_anchor:
         anchor_world = obj.matrix_world @ _endpoint_local(obj, anchor_index)
 
-    if primitive_id == "CLASSICAL_SCOTIA" and scotia_options is None:
+    if primitive_id in {"CLASSICAL_SCOTIA","SEMANTIC_PATH"} and scotia_options is None:
         scotia_options = json.loads(obj.get("cpc_parameters", "{}"))
     geometry = primitive_geometry.generate(
         primitive_id,

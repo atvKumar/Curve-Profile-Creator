@@ -15,7 +15,7 @@ from bpy.types import AddonPreferences, PropertyGroup
 
 from .architectural_recipes import ARCHITECTURAL_COMPONENT_ITEMS, EXTENSION_DIRECTION_ITEMS
 from .constructed_shapes import CONSTRUCTED_SHAPE_ITEMS
-from . import compound_geometry, primitive_geometry, profile_transforms, user_profiles, scotia_geometry
+from . import compound_geometry, primitive_geometry, profile_transforms, user_profiles, scotia_geometry, semantic_paths
 
 
 def _profile_poll(_self, obj):
@@ -452,9 +452,9 @@ def _cyma_primary_depth(width, height, bias, primitive_id):
 
 def _arch_cyma_primitive(component_id):
     component_id = str(component_id or "").upper()
-    if component_id == "CYMA_RECTA_FILLETS":
+    if component_id in {"CYMA_RECTA_FILLETS","CYMA_RECTA_PROFILE"}:
         return "CYMA_RECTA"
-    if component_id == "CYMA_REVERSA_FILLETS":
+    if component_id in {"CYMA_REVERSA_FILLETS","CYMA_REVERSA_PROFILE"}:
         return "CYMA_REVERSA"
     return ""
 
@@ -604,8 +604,32 @@ def _update_arch_arc_mode(self, _context):
         pass
 
 
+def _step_value(owner,prefix,key):
+    values={k:getattr(owner,prefix+k) for k in ("step_index","step_count","step_overrides","tread1","rise1","equal_steps")}
+    values["step_index"]=min(values["step_index"],values["step_count"])
+    return semantic_paths.step_size(values)[0 if key=="step_tread" else 1]
+
+def _set_step_value(owner,prefix,key,value):
+    values={k:getattr(owner,prefix+k) for k in ("step_index","step_count","step_overrides","tread1","rise1","equal_steps")}
+    values["step_index"]=min(values["step_index"],values["step_count"])
+    result=semantic_paths.edit(values,key,value)
+    if values["equal_steps"]:
+        field="tread1" if key=="step_tread" else "rise1"
+        setattr(owner,prefix+field,result[field])
+    else:
+        setattr(owner,prefix+"step_overrides",result["step_overrides"])
+
 def _update_arch_component_defaults(self, _context):
     component_id = str(getattr(self, "arch_component", "") or "").upper()
+    if component_id in semantic_paths.CORES:
+        self.arch_start_enabled=False
+        self.arch_end_enabled=False
+        self.arch_arc_construction_mode='ARC_DEPTH'
+        self.arch_arc_depth=primitive_geometry.default_arc_depth_for_primitive(semantic_paths.CORES[component_id],self.arch_width)
+    if component_id=="QUIRK_BEAD":
+        self.arch_width=.020
+        self.arch_arc_depth=.010
+        return
     if component_id == 'CLASSICAL_SCOTIA':
         try:
             # Height/3 gives lower:upper radius = 2:1, a canonical compass
@@ -921,6 +945,21 @@ class CPC_PG_Settings(PropertyGroup):
     arch_tread2: FloatProperty(name="Tread 2", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_rise2: FloatProperty(name="Rise 2", default=0.015, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_equal_steps: BoolProperty(name="Equal Steps", default=True)
+    arch_start_enabled: BoolProperty(name="Start Extension", default=False)
+    arch_end_enabled: BoolProperty(name="End Extension", default=False)
+    arch_step_count: IntProperty(name="Step Count", default=2, min=1, max=64)
+    arch_step_index: IntProperty(name="Edit Step", default=1, min=1, max=64)
+    arch_step_overrides: StringProperty(name="Step Overrides", default="{}")
+    arch_step_tread: FloatProperty(name="Tread",unit="LENGTH",min=1e-6,get=lambda s:_step_value(s,"arch_","step_tread"),set=lambda s,v:_set_step_value(s,"arch_","step_tread",v))
+    arch_step_rise: FloatProperty(name="Rise",unit="LENGTH",min=1e-6,get=lambda s:_step_value(s,"arch_","step_rise"),set=lambda s,v:_set_step_value(s,"arch_","step_rise",v))
+    arch_nose_mode: EnumProperty(name="Nosing", items=semantic_paths.NOSES, default="NONE")
+    arch_quirk_mode: EnumProperty(name="Quirks", items=semantic_paths.QUIRKS, default="BOTH")
+    arch_nose_projection: FloatProperty(name="nose projection", default=0.004, min=0.000001, soft_max=1.0, unit="LENGTH")
+    arch_nose_depth: FloatProperty(name="nose depth", default=0.004, min=0.000001, soft_max=1.0, unit="LENGTH")
+    arch_quirk_start_width: FloatProperty(name="quirk start width", default=0.003, min=0.000001, soft_max=1.0, unit="LENGTH")
+    arch_quirk_end_width: FloatProperty(name="quirk end width", default=0.003, min=0.000001, soft_max=1.0, unit="LENGTH")
+    arch_quirk_start_depth: FloatProperty(name="quirk start depth", default=0.002, min=0.000001, soft_max=1.0, unit="LENGTH")
+    arch_quirk_end_depth: FloatProperty(name="quirk end depth", default=0.002, min=0.000001, soft_max=1.0, unit="LENGTH")
 
     parametric_part: EnumProperty(
         name="Component",
@@ -1393,6 +1432,21 @@ def register():
     bpy.types.Object.cpc_arch_tread2 = FloatProperty(name="Tread 2", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_rise2 = FloatProperty(name="Rise 2", default=0.015, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_equal_steps = BoolProperty(name="Equal Steps", default=True, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_start_enabled = BoolProperty(name="Start Extension", default=False, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_end_enabled = BoolProperty(name="End Extension", default=False, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_step_count = IntProperty(name="Step Count", default=2, min=1, max=64, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_step_index = IntProperty(name="Edit Step", default=1, min=1, max=64)
+    bpy.types.Object.cpc_arch_step_overrides = StringProperty(name="Step Overrides", default="{}", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_step_tread = FloatProperty(name="Tread",unit="LENGTH",min=1e-6,get=lambda s:_step_value(s,"cpc_arch_","step_tread"),set=lambda s,v:_set_step_value(s,"cpc_arch_","step_tread",v))
+    bpy.types.Object.cpc_arch_step_rise = FloatProperty(name="Rise",unit="LENGTH",min=1e-6,get=lambda s:_step_value(s,"cpc_arch_","step_rise"),set=lambda s,v:_set_step_value(s,"cpc_arch_","step_rise",v))
+    bpy.types.Object.cpc_arch_nose_mode = EnumProperty(name="Nosing", items=semantic_paths.NOSES, default="NONE", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_quirk_mode = EnumProperty(name="Quirks", items=semantic_paths.QUIRKS, default="BOTH", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_nose_projection = FloatProperty(name="nose projection", default=0.004, min=0.000001, soft_max=1.0, unit="LENGTH", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_nose_depth = FloatProperty(name="nose depth", default=0.004, min=0.000001, soft_max=1.0, unit="LENGTH", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_quirk_start_width = FloatProperty(name="quirk start width", default=0.003, min=0.000001, soft_max=1.0, unit="LENGTH", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_quirk_end_width = FloatProperty(name="quirk end width", default=0.003, min=0.000001, soft_max=1.0, unit="LENGTH", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_quirk_start_depth = FloatProperty(name="quirk start depth", default=0.002, min=0.000001, soft_max=1.0, unit="LENGTH", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_quirk_end_depth = FloatProperty(name="quirk end depth", default=0.002, min=0.000001, soft_max=1.0, unit="LENGTH", update=_update_arch_component)
     bpy.types.Object.cpc_part_rotation = FloatProperty(
         name="Part Rotation",
         description="Rotate this CPC construction part around its chosen Edit Anchor; the opposite endpoint-junction side follows according to Maintain Connected Parts",
@@ -1413,6 +1467,21 @@ def unregister():
     for attr in (
         "cpc_part_rotation",
         "cpc_arch_equal_steps",
+        "cpc_arch_start_enabled",
+        "cpc_arch_end_enabled",
+        "cpc_arch_step_count",
+        "cpc_arch_step_index",
+        "cpc_arch_step_overrides",
+        "cpc_arch_step_tread",
+        "cpc_arch_step_rise",
+        "cpc_arch_nose_mode",
+        "cpc_arch_quirk_mode",
+        "cpc_arch_nose_projection",
+        "cpc_arch_nose_depth",
+        "cpc_arch_quirk_start_width",
+        "cpc_arch_quirk_end_width",
+        "cpc_arch_quirk_start_depth",
+        "cpc_arch_quirk_end_depth",
         "cpc_arch_rise2",
         "cpc_arch_tread2",
         "cpc_arch_rise1",
