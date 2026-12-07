@@ -7,7 +7,7 @@ Read-only: does not create objects or change settings. Run the visual
 and operator regression checks separately. This script is not a release test.
 """
 import importlib
-import math
+import struct
 import bpy
 
 matches = [a.module for a in bpy.context.preferences.addons
@@ -21,13 +21,11 @@ assert len({item[1] for item in palette.CATALOGUE}) == 20
 failures = []
 for group, ident, label, _ in palette.CATALOGUE:
     try:
-        chains = palette.default_chains(ident)
-        assert chains and all(len(chain) >= 2 for chain in chains)
-        assert all(math.isfinite(v) for chain in chains for p in chain for v in p)
-        pixels = palette.rasterize(chains)
-        assert len(pixels) == 64 * 64 * 4
-        assert any(a > 0 for a in pixels[3::4])
-        assert all(0 <= a <= 1 for a in pixels[3::4])
+        path = palette.asset_path(ident)
+        assert path.is_file(), f"Missing packaged icon {path}"
+        data = path.read_bytes()
+        assert data[:8] == b"\x89PNG\r\n\x1a\n", "Invalid PNG signature"
+        assert struct.unpack(">II", data[16:24]) == (128, 128)
         assert palette.icon_id(ident) > 0, "Preview creation failed"
         field = {"BASIC": "parametric_part", "CONSTRUCTED": "constructed_shape",
                  "ARCH": "arch_component"}[group]

@@ -302,7 +302,7 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text="0.5.0 development • G2", icon='INFO')
+        row.label(text="0.5.0 development • G2.1", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
         addon = context.preferences.addons.get(__package__)
@@ -325,8 +325,8 @@ class CPC_PT_Main(Panel):
         part = getattr(settings, field)
         grid = box.grid_flow(row_major=True, columns=0, even_columns=True,
                              even_rows=True, align=True)
-        grid.scale_x = 1.6
-        grid.scale_y = 1.6
+        grid.scale_x = 1.3
+        grid.scale_y = 1.3
         for group, ident, label, _ in component_palette.CATALOGUE:
             icon_id = component_palette.icon_id(ident)
             op = grid.operator(
