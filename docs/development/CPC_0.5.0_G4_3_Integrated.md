@@ -1,0 +1,50 @@
+# CPC 0.5.0 — G4.3 Integrated development checkpoint
+
+G4.2.1 validated by user. This checkpoint combines Quirk Bead, generalized Step,
+catalogue rationalization, and versioned recipe migration.
+
+## New generators
+All new tools produce one native open Bezier spline, preserving a single
+component ID and external start/end junctions when span count changes.
+Existing packed instances remain editable in their original topology.
+The new paths expose endpoints and hosted midpoint, not a separate snap
+endpoint at every internal span. Individual legacy members are not merged.
+
+Five core profiles replace visible basic+packed duplicates (Ovolo, Cavetto,
+Cyma Recta/Reversa, Torus). Optional independently enabled start/end
+extensions, F/J length, G/B direction, Shift reverses, U/I toggle, Q equal.
+Scotia and Nose/Cove retain their existing construction and controls.
+Extensions are in original core local axes; a large length is a fascia.
+
+Step: count 1–64, equal or per-step tread/rise, selected index,
+N count, K index, W/H dimensions, Q equal, M nose type (Shift reverse),
+D/F nose projection/depth. Every riser has the selected nosing, including
+the last. Per-step dimension overrides are retained by index. Nosing
+projection/depth are capped at 45% tread and 90% rise per step for clearance.
+Modes None/Square/Half Round/Ovolo. Nosing dimensions common across steps.
+
+Quirk Bead: W chord, D projection, F/J start recess width/depth,
+H/T end width/depth, M cycles Both/Start/End/None. Uses circular chord-depth
+kernel; deep major arcs possible. Default 20mm chord, 10mm projection,
+3mm quirk width and 2mm depth on each side.
+
+## Data contract
+Recipe schema 13; portable format 2, reads 1/2 and recipes 11–13. Record type,
+geometry authority, endpoint roles, traversal and component frame explicit.
+Migration deep copies records, preserves old IDs/params/matrices/junctions,
+does not collapse old assemblies. New SEMANTIC_PATH stores one parameter
+authority in record.parameters, controller derives its state on restore.
+No file write on load. New Save or explicit Commit/Recommit writes current
+schema. Unknown newer formats/schemas rejected. Existing .blend cannot
+be made safe to open in old CPC; retain backups. Reopen stages replacements
+before retiring old objects for ordinary reconstruction warnings.
+No generic transaction/assembly solver, no cyclic custom Bezier.
+No real legacy 11/12 fixtures verified in this environment.
+
+## Test
+tests/g4_integrated.py: pure geometry and migration regression.
+Install Blender 5.3, verify icons, new profiles with/without extensions,
+all Step/Bead modes, unequal steps, resize, signed transforms, anchor,
+external junctions, Commit/Reopen/Recommit, Cancel, Save New/Load,
+legacy packed and native curve recipes. G3 and sweep regressions.
+Blender runtime and legacy fixture regression remain unexecuted.

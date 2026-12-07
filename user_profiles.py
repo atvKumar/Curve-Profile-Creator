@@ -485,7 +485,7 @@ def profile_type_for_save(obj) -> tuple[str, str]:
             return profile_presets.PROFILE_TYPE_STATIC, "Object transform differs from the committed CPC profile frame"
     except Exception:
         pass
-    if recipe_raw and recipe_version >= profile_presets.MIN_PARAMETRIC_RECIPE_SCHEMA and stored_hash:
+    if recipe_raw and profile_presets.MIN_PARAMETRIC_RECIPE_SCHEMA <= recipe_version <= profile_presets.CURRENT_RECIPE_SCHEMA and stored_hash:
         try:
             if stored_hash == curve_authority_hash(obj):
                 return profile_presets.PROFILE_TYPE_PARAMETRIC, "Editable CPC recipe is authoritative"
@@ -561,6 +561,8 @@ def save_profile_preset(
         raise ValueError("Commit the CPC construction first, then save the completed profile preset")
 
     _ensure_index(settings)
+    if obj.get("cpc_recipe_json") and int(obj.get("cpc_recipe_version",0))>profile_presets.CURRENT_RECIPE_SCHEMA:
+        raise ValueError("Unsupported newer CPC recipe; source retained")
     preset_type, reason = profile_type_for_save(obj)
     directory = library_dir(settings)
     stem, preset_path, preview_path = _unique_paths(directory, name or obj.name)
@@ -570,10 +572,11 @@ def save_profile_preset(
     if preset_type == profile_presets.PROFILE_TYPE_PARAMETRIC:
         geometry_data = curve_geometry_snapshot(obj, static_visible=False)
         recipe = {
-            "schema_version": int(obj.get("cpc_recipe_version", profile_presets.MIN_PARAMETRIC_RECIPE_SCHEMA)),
+            "schema_version": profile_presets.CURRENT_RECIPE_SCHEMA,
             "transform_version": int(obj.get("cpc_recipe_transform_version", profile_transforms.PROFILE_TRANSFORM_SCHEMA)),
             "frame_policy": str(obj.get("cpc_recipe_frame_policy", profile_transforms.PROFILE_FRAME_POLICY)),
-            "records": _read_recipe_records(obj),
+            "records": profile_presets.migrate_recipe_records(_read_recipe_records(obj),
+                       int(obj.get("cpc_recipe_version",profile_presets.MIN_PARAMETRIC_RECIPE_SCHEMA))),
         }
     else:
         geometry_data = curve_geometry_snapshot(obj, static_visible=True)
@@ -605,6 +608,7 @@ def save_profile_preset(
     if recipe is not None:
         document["recipe"] = recipe
 
+    profile_presets.validate_preset_document(document)
     _atomic_write_json(preset_path, document)
 
     thumbnail_error = ""

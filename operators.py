@@ -432,8 +432,10 @@ def _restore_recipe_parts(context, profile, *, placement_matrix=None):
         return [], ["Profile has no usable construction recipe"]
 
     recipe_version = int(profile.get("cpc_recipe_version", 0))
-    if recipe_version < profile_presets.MIN_PARAMETRIC_RECIPE_SCHEMA:
-        return [], [f"CPC 0.4.3 supports recipe schema {profile_presets.MIN_PARAMETRIC_RECIPE_SCHEMA} or newer (0.4.0 baseline)"]
+    try:
+        records=profile_presets.migrate_recipe_records(records,recipe_version)
+    except Exception as exc:
+        return [], [f"Cannot reopen recipe: {exc}"]
 
     try:
         placement = (
@@ -450,19 +452,11 @@ def _restore_recipe_parts(context, profile, *, placement_matrix=None):
 
     profile_id = _ensure_profile_id(profile)
     coll = library.ensure_builder_collection(context.scene)
-    recipe_ids = {str(record.get("id", "")).strip() for record in records if record.get("id")}
     warnings = []
-
-    for obj in list(_builder_parts(context.scene, include_preview=True, owner_profile_id=profile_id)):
-        if str(obj.get("cpc_component_id", "")).strip() not in recipe_ids:
-            _remove_part_object(obj)
-
-    existing = {
-        str(obj.get("cpc_component_id", "")).strip(): obj
-        for obj in _builder_parts(context.scene, include_preview=True)
-        if str(obj.get("cpc_component_id", "")).strip()
-    }
-
+    # Stage the replacement alongside the existing working objects. Retire
+    # them only after every record is reconstructed successfully.
+    existing=list(_builder_parts(context.scene,include_preview=True,owner_profile_id=profile_id))
+    staged=[]
     restored = []
     for record in sorted(records, key=lambda item: int(item.get("sequence", 0))):
         component_id = str(record.get("id", "")).strip() or f"cpc-{uuid.uuid4()}"
@@ -470,10 +464,7 @@ def _restore_recipe_parts(context, profile, *, placement_matrix=None):
         custom_spec = record.get("custom_bezier") if isinstance(record.get("custom_bezier"), dict) else None
         primitive_id = str(record.get("primitive_id", "") or "").strip()
 
-        old = existing.get(component_id)
-        if old is not None:
-            _remove_part_object(old)
-
+ 
         if component_type == "CUSTOM_BEZIER" or custom_spec is not None:
             try:
                 obj = geometry.create_custom_bezier_part(
@@ -515,6 +506,7 @@ def _restore_recipe_parts(context, profile, *, placement_matrix=None):
                 continue
             library.relink_object(obj, coll)
 
+        staged.append(obj)
         obj.name = str(record.get("name", obj.name))
         obj["cpc_part"] = True
         obj["cpc_preview"] = False
@@ -540,7 +532,7 @@ def _restore_recipe_parts(context, profile, *, placement_matrix=None):
             obj["cpc_arch_controller"] = bool(arch_record.get("controller", False))
             if obj["cpc_arch_controller"]:
                 obj["cpc_arch_anchor_index"] = 1 if int(arch_record.get("anchor_index", 0)) else 0
-                arch_params = arch_record.get("parameters")
+                arch_params = record.get("parameters") if arch_record.get("parameter_source")=="COMPONENT" else arch_record.get("parameters")
                 if isinstance(arch_params, dict):
                     obj["cpc_arch_parameters"] = json.dumps(arch_params, sort_keys=True)
         else:
@@ -586,8 +578,14 @@ def _restore_recipe_parts(context, profile, *, placement_matrix=None):
         obj.show_in_front = True
         restored.append(obj)
 
+    if warnings or len(restored)!=len(records):
+        for obj in staged:
+            _remove_part_object(obj)
+        return [], warnings or ["Incomplete recipe; previous working parts retained"]
+    for obj in existing:
+        _remove_part_object(obj)
     architectural_components.restore_loaded_instances(restored)
-    return restored, warnings
+    return restored, []
 
 
 def _refresh_profile_dependents(context, profile):
@@ -2994,6 +2992,15 @@ class CPC_OT_CommitProfile(Operator):
         first_anchor_index = int(first.get("cpc_anchor_index", 0))
         anchor = library.object_endpoint_world(first, first_anchor_index)
         coll = library.ensure_profile_collection(context.scene)
+        # Validate before replacing the committed geometry.
+        profile_frame=profile_transforms.build_profile_frame(anchor)
+        try:
+            recipe_records=profile_presets.migrate_recipe_records(
+                profile_transforms.normalize_recipe_records(_component_recipe_snapshot(parts),profile_frame),
+                profile_presets.CURRENT_RECIPE_SCHEMA)
+        except Exception as exc:
+            self.report({'ERROR'},f"Cannot commit recipe: {exc}")
+            return {'CANCELLED'}
 
         editing_profile_id = str(getattr(settings, "editing_profile_id", "") or "").strip()
         updating_existing = bool(editing_profile_id)
@@ -3049,11 +3056,7 @@ class CPC_OT_CommitProfile(Operator):
         # Persist all component transforms relative to one normalized profile frame.
         # The commit anchor becomes frame origin while the world-axis basis is retained,
         # so intrinsic profile orientation is preserved.
-        profile_frame = profile_transforms.build_profile_frame(anchor)
-        recipe_records = profile_transforms.normalize_recipe_records(
-            _component_recipe_snapshot(parts), profile_frame
-        )
-        profile["cpc_recipe_version"] = profile_presets.MIN_PARAMETRIC_RECIPE_SCHEMA
+        profile["cpc_recipe_version"] = profile_presets.CURRENT_RECIPE_SCHEMA
         profile["cpc_recipe_transform_version"] = profile_transforms.PROFILE_TRANSFORM_SCHEMA
         profile["cpc_recipe_frame_policy"] = profile_transforms.PROFILE_FRAME_POLICY
         profile["cpc_recipe_frame_json"] = profile_transforms.matrix_to_json(profile_frame)

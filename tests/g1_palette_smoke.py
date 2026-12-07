@@ -16,11 +16,11 @@ assert len(matches) == 1, f"Enable exactly one CPC extension: {matches}"
 palette = importlib.import_module(matches[0] + ".component_palette")
 settings = bpy.context.scene.cpc_settings
 
-assert len(palette.CATALOGUE) == 20  # Includes legacy Simple Scotia.
-assert len(palette.VISIBLE_CATALOGUE) == 19
+assert len(palette.CATALOGUE) == 27  # Includes legacy entries.
+assert len(palette.VISIBLE_CATALOGUE) == 13
 assert 'SIMPLE_SCOTIA' not in {item[1] for item in palette.VISIBLE_CATALOGUE}
 assert palette.entry('SIMPLE_SCOTIA') is not None
-assert len({item[1] for item in palette.CATALOGUE}) == 20
+assert len({item[1] for item in palette.CATALOGUE}) == 27
 failures = []
 for group, ident, label, _ in palette.CATALOGUE:
     try:
@@ -44,4 +44,4 @@ assert hasattr(bpy.types.UILayout, "template_icon")
 assert hasattr(bpy.ops.cpc, "select_palette_component")
 if failures:
     raise AssertionError("G1 palette failures: " + "; ".join(failures))
-print("G1 palette smoke: 20/20 passed; manual UI and modelling tests still required.")
+print("G4.3 palette smoke: 27/27 passed; manual UI and modelling tests still required.")

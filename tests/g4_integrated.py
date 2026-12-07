@@ -1,0 +1,59 @@
+"""Pure geometry and migration regression checks; run outside Blender."""
+import copy
+import importlib
+import math
+from pathlib import Path
+import sys
+import types
+import unittest
+
+pkg=types.ModuleType("_cpc_test")
+pkg.__path__=[str(Path(__file__).resolve().parents[1])]
+sys.modules[pkg.__name__]=pkg
+r=importlib.import_module(pkg.__name__+".architectural_recipes")
+s=importlib.import_module(pkg.__name__+".semantic_paths")
+p=importlib.import_module(pkg.__name__+".profile_presets")
+
+class Integrated(unittest.TestCase):
+    def check(self,ident,params):
+        items=r.layout_recipe(ident,params)
+        self.assertEqual(len(items),1)
+        segs=items[0].geometry.segments
+        self.assertTrue(segs)
+        for a,b in zip(segs,segs[1:]):
+            self.assertEqual(a.p1,b.p0)
+        self.assertTrue(all(math.isfinite(x) for q in segs for z in (q.p0,q.h0,q.h1,q.p1) for x in z))
+        return segs
+    def test_extensions(self):
+        for ident in s.CORES:
+            bare=self.check(ident,{})
+            for side in ("NEG_X","POS_X","NEG_Y","POS_Y","TANGENT","CUSTOM"):
+                segs=self.check(ident,{"start_enabled":True,"end_enabled":True,"start_direction":side,"end_direction":side})
+                self.assertEqual(len(segs),len(bare)+2)
+    def test_bead(self):
+        for mode in ("NONE","START","END","BOTH"):
+            self.check("QUIRK_BEAD",{"quirk_mode":mode})
+    def test_step(self):
+        for mode in ("NONE","SQUARE","ROUND","OVOLO"):
+            params=r.normalize_parameters("STEP_PROFILE",{"step_count":4,"equal_steps":False,"nose_mode":mode,"step_index":3})
+            params=s.edit(params,"step_tread",.031)
+            params=s.edit(params,"step_rise",.019)
+            segs=self.check("STEP_PROFILE",params)
+            self.assertAlmostEqual(segs[-1].p1[0],.091)
+            self.assertAlmostEqual(segs[-1].p1[1],.064)
+            scaled=r.scale_length_parameters("STEP_PROFILE",params,2.)
+            self.assertAlmostEqual(s.step_size(scaled,3)[0],.062)
+    def test_migration(self):
+        old=[{"id":"a","primitive_id":"LINE","parameters":{"width":.03},
+              "matrix_profile":[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],
+              "junctions":{"start":"j","end":""}}]
+        untouched=copy.deepcopy(old)
+        for version in (11,12):
+            migrated=p.migrate_recipe_records(old,version)
+            self.assertEqual(old,untouched)
+            self.assertEqual(migrated[0]["id"],"a")
+            self.assertEqual(migrated[0]["junctions"],old[0]["junctions"])
+            self.assertEqual(migrated,p.migrate_recipe_records(migrated,13))
+        with self.assertRaises(p.PresetFormatError): p.migrate_recipe_records(old,14)
+
+if __name__=="__main__": unittest.main()

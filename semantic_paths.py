@@ -141,6 +141,7 @@ def generate(kind,values):
             delta=tuple(a[i]-s.p0[i] for i in (0,1))
             s=g.CubicSegment(a,tuple(s.h0[i]+delta[i] for i in (0,1)),s.h1,s.p1)
         pinned.append(s)
+    # Derived join hints describe the actual path endpoints.
     p["path_kind"]=kind
     return g._geometry("SEMANTIC_PATH",dict((key,label) for key,label,_ in ITEMS)[kind],pinned,
                        start_join="HARD",end_join="HARD",parameters=p,construction="SEMANTIC_PATH_V1")

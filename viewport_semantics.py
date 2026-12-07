@@ -528,6 +528,11 @@ def capture_edit_state(obj, field_id):
             "value": field.value,
         }
 
+    from . import semantic_paths
+    if field.owner and field.owner.get("cpc_arch_component_id") in semantic_paths.IDS:
+        return {"kind":"PATH_VALUE","field_id":field.field_id,
+                "controller":field.owner,"params":architectural_components.controller_parameters(field.owner),
+                "value":field.value}
     if field.kind in {"LENGTH", "SIGNED_LENGTH","COUNT"}:
         return {
             "kind": "DIRECT_VALUE",
@@ -578,6 +583,19 @@ def apply_edit_value(obj, field_id, value, state, context=None):
             _set_neutral_scale(uniform_resize_scope(obj))
         return bool(applied)
 
+    if kind=="PATH_VALUE":
+        from . import semantic_paths
+        field=field_by_id(obj,field_id)
+        if field is None: raise ValueError("Path field no longer available")
+        value=float(value)
+        if not math.isfinite(value) or value<=0: raise ValueError("Enter a positive finite value")
+        key=field.prop_name.removeprefix("cpc_arch_")
+        params=dict(state["params"])
+        if key=="fillet_a": params["start_enabled"]=True
+        if key=="fillet_b":
+            params["end_enabled"]=True
+            params["equal_fillets"]=False
+        return architectural_components.apply_parameters(state["controller"],semantic_paths.edit(params,key,value),context)
     if kind == "SCOTIA_VALUE":
         field = field_by_id(obj, field_id)
         if field is None:
@@ -638,7 +656,7 @@ def restore_edit_state(obj, field_id, state, context=None):
             _set_neutral_scale(uniform_resize_scope(obj))
         return bool(restored)
 
-    if kind == "SCOTIA_VALUE":
+    if kind in {"SCOTIA_VALUE","PATH_VALUE"}:
         return architectural_components.apply_parameters(state["controller"],state["params"],context)
     if kind in {"COMPONENT_ROTATION", "DIRECT_VALUE"}:
         apply_value(obj, field_id, state["value"], context)

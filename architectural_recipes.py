@@ -166,7 +166,7 @@ def normalize_parameters(component_id: str, values=None) -> Dict[str, float | bo
         p[key] = _positive(p.get(key), DEFAULT_PARAMETERS[key])
 
     if not has_arc_depth:
-        if component_id == 'NOSE_COVE':
+        if component_id in {'NOSE_COVE','TORUS_PROFILE','QUIRK_BEAD'}:
             p["arc_depth"] = primitive_geometry.default_torus_arc_depth(p["width"])
         else:
             p["arc_depth"] = primitive_geometry.default_arc_depth(p["width"])
