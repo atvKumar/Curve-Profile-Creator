@@ -282,6 +282,10 @@ def dimension_edit_active():
     return bool(_STATE.active and _STATE.mode == "DIMENSION_EDIT")
 
 
+def hovered_dimension():
+    return _STATE.hover_field
+
+
 def hit_test_dimension(context, x, y, *, area_ptr=0, region_ptr=0):
     key = (int(area_ptr), int(region_ptr)) if area_ptr or region_ptr else _view_key(context)
     rects = _DIM_HIT_RECTS.get(key, {})
@@ -289,7 +293,7 @@ def hit_test_dimension(context, x, y, *, area_ptr=0, region_ptr=0):
     py = float(y)
     for field_id, rect in rects.items():
         x0, y0, x1, y1 = rect
-        if x0 <= px <= x1 and y0 <= py <= y1:
+        if x0 <= px <= x1 and y0 <= py < y1:
             return field_id
     return ""
 
@@ -538,11 +542,12 @@ def _draw_screen_markers(context, selected, modal_here):
                 "ENDPOINT", _COLOR_SECONDARY, 5.0)
 
 
-def _draw_hud_rows(context, rows):
+def _draw_hud_rows(context, rows, *, stable_width=False):
     """Render one bottom-left HUD and regenerate hit rectangles at that location.
 
-    Row tuple: (text, color, field_id, value_prefix); only editable field
-    values generate hit regions.  Coordinates are region-local, like events.
+    Row tuple: (text, color, field_id, value_prefix); only editable rows
+    generate hit regions. Coordinates are region-local, like events.
+    Selected semantic HUDs reserve a fixed width, independent of value text.
     """
     key = _view_key(context)
     _DIM_HIT_RECTS[key] = {}
@@ -566,7 +571,8 @@ def _draw_hud_rows(context, rows):
     try:
         prepared = []
         max_w = 0.0
-        text_limit = max(1.0, available_w-2*pad)
+        fixed_width = min(available_w, 400.0*scale) if stable_width else None
+        text_limit = max(1.0, (fixed_width if fixed_width is not None else available_w)-2*pad)
         for index, (text, color, field_id, prefix) in enumerate(rows):
             size = base+1 if index == 0 else base
             blf.size(font, size)
@@ -578,26 +584,26 @@ def _draw_hud_rows(context, rows):
             w, h = blf.dimensions(font,text)
             max_w = max(max_w,w)
             prepared.append((text,color,field_id,prefix,size,w,h))
-        width = min(available_w, max(185.0*scale,max_w+2*pad))
+        width = fixed_width if fixed_width is not None else min(available_w, max(185.0*scale,max_w+2*pad))
         _HUD_RECTS[key] = (left,bottom,left+width,bottom+height)
         _rectangle(left,bottom,left+width,bottom+height,_COLOR_PANEL)
         _rectangle(left,bottom+height-2*scale,left+width,bottom+height,_COLOR_PREVIEW)
         x = left+pad
         y = bottom+height-pad-base
-        for text,color,field_id,prefix,size,w,h in prepared:
+        for index,(text,color,field_id,prefix,size,w,h) in enumerate(prepared):
             blf.size(font,size)
+            # Derive non-overlapping hit rows from the same fixed layout
+            # as drawing. Text length and hover do not affect the bounds.
+            row_top = bottom+height-pad-index*line_h
+            row_bottom = row_top-line_h
             if field_id:
-                _rectangle(x-3*scale,y-4*scale,left+width-pad+3*scale,
-                           y+base+2*scale,(0.18,0.20,0.24,0.65))
+                _rectangle(x-3*scale,row_bottom+1,left+width-pad+3*scale,
+                           row_top-1,(0.18,0.20,0.24,0.65))
+                _DIM_HIT_RECTS[key][field_id] = (
+                    x-3*scale,row_bottom,left+width-pad+3*scale,row_top)
             blf.color(font,*color)
             blf.position(font,x,y,0)
             blf.draw(font,text)
-            if field_id:
-                value_x = x + blf.dimensions(font,prefix)[0]
-                if value_x < left+width-pad:
-                    _DIM_HIT_RECTS[key][field_id] = (
-                        value_x-4*scale, y-4*scale,
-                        left+width-pad, y+base+3*scale)
             y -= line_h
     finally:
         _font_teardown(font)
@@ -642,15 +648,18 @@ def _draw_selected_semantic_hud(context, obj):
                 rows.append(("W/H size • D/F P1 • J/K P2 • L/T tension",_COLOR_MUTED,"",""))
             else:
                 rows.append(("L/W/H/D/F/J • Tab anchor",_COLOR_MUTED,"",""))
-        if _STATE.message:
-            color = _COLOR_ERROR if _STATE.message.startswith("Error") else _COLOR_MUTED
-            rows.append((_STATE.message,color,"",""))
-    _draw_hud_rows(context,rows)
+        # Reserve the status row even with an empty message. Removing it
+        # on hover used to move every dimension under a stationary pointer.
+        color = _COLOR_ERROR if _STATE.message.startswith("Error") else _COLOR_MUTED
+        rows.append((_STATE.message or " ",color,"",""))
+    _draw_hud_rows(context,rows,stable_width=True)
 
 
 def _draw_2d():
     context = bpy.context
     if not enabled(context):
+        _DIM_HIT_RECTS.pop(_view_key(context),None)
+        _HUD_RECTS.pop(_view_key(context),None)
         return
     old_blend = gpu.state.blend_get()
     old_depth = gpu.state.depth_test_get()

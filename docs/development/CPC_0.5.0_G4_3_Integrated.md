@@ -95,3 +95,16 @@ Tests: tests/g4_library_metadata.py (pure helper); Blender runtime check load
 KB244, change filter, edit/recommit, Save New, reload and save a further revision;
 verify metadata and identity. Test explicit clearing and confirmed overwrite,
 missing/stale source rejection, static profile and new unsourced profile.
+
+## G4.3.4 — Stable selected HUD and manual editing
+The selected semantic HUD now reserves a fixed 400 UI-scaled pixel width
+(clamped to available viewport space), keeps a permanent status row while
+editing, and derives disjoint full-row hit targets from the render layout.
+Hover changes only highlight state; background clicks are consumed in E mode.
+Placement HUD retains its existing adaptive layout. Native manual component
+parameters are available through Manual Edit Selected at the top of Build
+(and the clearly named selected component disclosure). Popup edits are live
+and use existing RNA callbacks; exit E before opening it. No recipe, preset,
+or geometry changes. Runtime check: hover each row repeatedly, type varying
+lengths, scrub, cancel, resize viewport, and manually edit line, Scotia,
+Step and Quirk Bead with connected parts and the chosen edit anchor.

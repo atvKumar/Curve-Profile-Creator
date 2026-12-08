@@ -2220,11 +2220,14 @@ class CPC_OT_ViewportDimensionEdit(Operator):
                 area_ptr=self._area_ptr,
                 region_ptr=self._region_ptr,
             )
-            viewport_overlay.update_dimension_edit(
-                mouse_region=mouse_region,
-                hover_field=hover,
-                message="" if hover else "Drag a value to scrub, or click it to type",
-            )
+            if hover != viewport_overlay.hovered_dimension():
+                viewport_overlay.update_dimension_edit(
+                    mouse_region=mouse_region,
+                    hover_field=hover,
+                )
+            # Keep Blender's own hover handling outside the CPC HUD only.
+            if viewport_overlay.hit_test_hud(*mouse_region,area_ptr=self._area_ptr,region_ptr=self._region_ptr):
+                return {'RUNNING_MODAL'}
             return {'PASS_THROUGH'}
 
         if event.value == 'PRESS':
@@ -2257,6 +2260,8 @@ class CPC_OT_ViewportDimensionEdit(Operator):
                 field = viewport_semantics.field_by_id(self._target, hit) if hit else None
                 if field and field.editable:
                     self._begin_pointer_field(field, mouse_region)
+                    return {'RUNNING_MODAL'}
+                if viewport_overlay.hit_test_hud(*mouse_region,area_ptr=self._area_ptr,region_ptr=self._region_ptr):
                     return {'RUNNING_MODAL'}
                 return {'PASS_THROUGH'}
 

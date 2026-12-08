@@ -3,7 +3,7 @@ from bpy.types import Operator, Panel
 from bpy.props import StringProperty
 
 from . import architectural_components, architectural_recipes, compound_geometry, placement_parameters, primitives, user_profiles, viewport_overlay
-from . import EXTENSION_VERSION, component_palette
+from . import EXTENSION_VERSION, component_palette, viewport_semantics
 
 
 def _section_header(box, settings, prop_name, label, icon):
@@ -360,6 +360,56 @@ class CPC_OT_SelectPaletteComponent(Operator):
         return {'FINISHED'}
 
 
+class CPC_OT_ManualEditComponent(Operator):
+    bl_idname = "cpc.manual_edit_component"
+    bl_label = "Manual Edit Selected Component"
+    bl_description = "Open native numeric controls for the selected CPC component; changes apply live"
+    bl_options = {'INTERNAL'}
+
+    @classmethod
+    def poll(cls, context):
+        obj = _selected_cpc_part(context)
+        return bool(context.mode == 'OBJECT' and obj and obj.get("cpc_parametric")
+                    and not viewport_overlay.dimension_edit_active())
+
+    def invoke(self, context, event):
+        self._target = context.object
+        return context.window_manager.invoke_popup(self, width=390)
+
+    def draw(self, context):
+        obj = getattr(self,"_target",None)
+        layout = self.layout
+        if not obj or obj != context.object or not viewport_semantics.target_kind(obj):
+            layout.label(text="Select a CPC component again",icon='INFO')
+            return
+        controller = architectural_components.controller_for(obj) if obj.get("cpc_arch_instance_id") else None
+        params = layout.column(align=True)
+        params.use_property_split = True
+        if controller:
+            component_id = str(controller.get("cpc_arch_component_id",""))
+            layout.label(text=str(controller.get("cpc_arch_component_name",component_id)),icon='CURVE_DATA')
+            _draw_arch_params(params,controller,component_id,prefix="cpc_arch_")
+        else:
+            primitive_id = str(obj.get("cpc_primitive_id","LINE"))
+            layout.label(text=str(obj.get("cpc_primitive_name",primitive_id)),icon='CURVE_DATA')
+            _draw_primitive_params(params,obj,primitive_id,prefix="cpc_param_")
+            if primitive_id == 'CLASSICAL_SCOTIA':
+                params.prop(obj,"cpc_param_width",text="Projection")
+                params.prop(obj,"cpc_param_height",text="Height")
+        params.prop(obj,"cpc_part_rotation",text="Rotation")
+        row = layout.row(align=True)
+        row.label(text="Edit Anchor")
+        for anchor,label in ((0,"Start"),(1,"End")):
+            op = row.operator("cpc.set_edit_anchor",text=label,
+                              depress=int(obj.get("cpc_anchor_index",0))==anchor)
+            op.anchor=anchor
+        layout.prop(context.scene.cpc_settings,"maintain_connected_parts",text="Maintain Connected Parts")
+        layout.label(text="Live edits • click outside to close",icon='INFO')
+
+    def execute(self, context):
+        return {'FINISHED'}
+
+
 class CPC_PT_Main(Panel):
     bl_label = "Curve Profile Creator"
     bl_idname = "CPC_PT_main"
@@ -371,13 +421,19 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text="0.5.0 development • G4.3.3 Library Metadata", icon='INFO')
+        row.label(text="0.5.0 development • G4.3.4 Stable HUD / Manual Edit", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
         addon = context.preferences.addons.get(__package__)
         owner = addon.preferences if addon and hasattr(addon.preferences, "ui_tab") else settings
         layout.prop(owner, "ui_tab", expand=True)
         if owner.ui_tab == 'BUILD':
+            selected = _selected_cpc_part(context)
+            if selected and selected.get("cpc_parametric"):
+                row = layout.row(align=True)
+                row.operator("cpc.manual_edit_component",text="Manual Edit Selected",icon='PREFERENCES')
+                if viewport_overlay.dimension_edit_active():
+                    row.operator("cpc.viewport_dimension_edit",text="Exit E",icon='CANCEL')
             self._draw_construction(layout, context, settings)
             self._draw_build(layout, context, settings)
         elif owner.ui_tab == 'LIBRARY':
@@ -569,7 +625,7 @@ class CPC_PT_Main(Panel):
             if not group:
                 group = architectural_recipes.component_group(component_id)
             group_label = "Constructed Shape" if group == "CONSTRUCTED" else "Architectural Component"
-            if _disclosure(selected_box, settings, "show_arch_component_parameters", f"{group_label} • {component_name}"):
+            if _disclosure(selected_box, settings, "show_arch_component_parameters", f"Manual Edit • {component_name}"):
                 packed = selected_box.box()
                 _draw_arch_params(packed, arch_controller, component_id, prefix="cpc_arch_")
                 note = packed.row()
@@ -754,7 +810,7 @@ class CPC_PT_Main(Panel):
             advanced.prop(settings, "path_resolution", text="Path Resolution")
 
 
-_CLASSES = (CPC_OT_SelectPaletteComponent, CPC_PT_Main)
+_CLASSES = (CPC_OT_SelectPaletteComponent, CPC_OT_ManualEditComponent, CPC_PT_Main)
 
 
 def register():

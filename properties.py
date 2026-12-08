@@ -836,9 +836,9 @@ class CPC_PG_Settings(PropertyGroup):
     )
 
     show_arch_component_parameters: BoolProperty(
-        name="Packed Component Parameters",
-        description="Show the packed parameter surface for the selected Constructed or Architectural component",
-        default=False,
+        name="Manual Edit",
+        description="Show the native manual parameters for the selected Constructed or Architectural component",
+        default=True,
     )
 
     maintain_connected_parts: BoolProperty(
