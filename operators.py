@@ -113,7 +113,7 @@ def _placement_overlay_owner(op):
 def _placement_overlay_lines(op, context):
     lines = []
     dimension_mode = getattr(op, "_dimension_mode", None)
-    if getattr(op, "_component_id", "") == "CLASSICAL_SCOTIA":
+    if getattr(op, "_component_id", "") in {"CLASSICAL_SCOTIA","SCOTIA_PROFILE"}:
         try:
             parts = getattr(op,"_parts",None) or []
             warning = json.loads(parts[0].get("cpc_parameters","{}")).get("scotia_warning","") if parts else ""
@@ -164,7 +164,16 @@ def _placement_overlay_lines(op, context):
         params = op._placement_parameter_map()
         component_id = getattr(op, "_component_id", "")
         values = getattr(op, "_arch_params", None) or {}
-        if component_id == "CLASSICAL_SCOTIA" and values.get("scotia_mode") == "OPTICAL":
+        if component_id in semantic_paths.EXTENSION_IDS:
+            primary=tuple(item for item in params if item.field not in {"fillet_a","fillet_b"})
+            shortcuts=placement_parameters.shortcut_text(primary)
+            if shortcuts: lines.append(shortcuts+" • R Rotate")
+            lines.extend(architectural_recipes.extension_shortcut_lines(values,component_id))
+            if any(x.hotkey in {"F","J"} for x in primary):
+                lines.append("F/J first fillets • press again for core")
+            if component_id in {"STEP_PROFILE","QUIRK_BEAD"}:
+                lines.append("Shift+Q Equal Steps/Quirks • M Mode")
+        elif component_id == "CLASSICAL_SCOTIA" and values.get("scotia_mode") == "OPTICAL":
             lines.extend(["W Projection • H Height",
                           "D P1 X • F P1 Y • J P2 X • K P2 Y",
                           "L Start tension • T End tension • R Rotate"])
@@ -1506,7 +1515,7 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
             # Selecting J and changing the end length explicitly separates
             # the pair, even if the creation panel had Equal Fillets enabled.
             self._arch_params["equal_fillets"] = False
-        if self._component_id in semantic_paths.CORES:
+        if self._component_id in semantic_paths.EXTENSION_IDS:
             if descriptor.field=="fillet_a": self._arch_params["start_enabled"]=True
             if descriptor.field=="fillet_b": self._arch_params["end_enabled"]=True
         self._arch_params = semantic_paths.edit(self._arch_params,descriptor.field,value) if self._component_id in semantic_paths.IDS else dict(self._arch_params,**{descriptor.field:value})
@@ -1672,14 +1681,14 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
             and event.value=="PRESS" and not self._dimension_numeric):
             key=event.type
             change=False
-            if self._component_id in semantic_paths.CORES and key in {"U","I"}:
+            if self._component_id in semantic_paths.EXTENSION_IDS and key in {"U","I"}:
                 field="start_enabled" if key=="U" else "end_enabled"
                 self._arch_params[field]=not self._arch_params[field]
                 change=True
-            elif self._component_id=="STEP_PROFILE" and key=="Q":
+            elif self._component_id=="STEP_PROFILE" and key=="Q" and event.shift:
                 self._arch_params["equal_steps"]=not self._arch_params["equal_steps"]
                 change=True
-            elif self._component_id=="QUIRK_BEAD" and key=="Q":
+            elif self._component_id=="QUIRK_BEAD" and key=="Q" and event.shift:
                 self._arch_params["equal_quirks"]=not self._arch_params.get("equal_quirks",False)
                 change=True
             elif self._component_id in {"STEP_PROFILE","QUIRK_BEAD"} and key=="M":
@@ -1712,7 +1721,7 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
                 self._arch_params["equal_fillets"] = not self._arch_params.get("equal_fillets",True)
             else:
                 key = "start_direction" if event.type == 'G' else "end_direction"
-                if self._component_id in semantic_paths.CORES:
+                if self._component_id in semantic_paths.EXTENSION_IDS:
                     self._arch_params["start_enabled" if event.type=="G" else "end_enabled"]=True
                 self._arch_params[key] = architectural_recipes.cycle_extension_direction(
                     self._arch_params.get(key,"TANGENT"), reverse=bool(event.shift))
@@ -2255,18 +2264,31 @@ class CPC_OT_ViewportDimensionEdit(Operator):
                 return {'RUNNING_MODAL'}
             return {'RUNNING_MODAL'}
 
-        # Q toggles the quirk pair in the existing semantic editor, without
-        # interrupting an unfinished typed number or a pointer scrub.
-        if event.type=='Q' and event.value=='PRESS' and not self._input_text:
+        # Common outer-extension shortcuts are also available in E mode.
+        if event.type in {'U','I','G','B','Q'} and event.value=='PRESS' and not self._input_text:
             controller=architectural_components.controller_for(self._target)
-            if controller and controller.get("cpc_arch_component_id")=="QUIRK_BEAD":
+            if controller and controller.get("cpc_arch_component_id") in semantic_paths.EXTENSION_IDS:
                 try:
                     self._cancel_field(mouse_region)
                     params=architectural_components.controller_parameters(controller)
-                    params["equal_quirks"]=not params.get("equal_quirks",False)
+                    ident=controller.get("cpc_arch_component_id")
+                    if event.type=="Q":
+                        key=("equal_quirks" if ident=="QUIRK_BEAD" else "equal_steps") if event.shift and ident in {"QUIRK_BEAD","STEP_PROFILE"} else "equal_fillets"
+                        params[key]=not params.get(key,False)
+                        message=key.replace("_"," ").title()+" • "+("On" if params[key] else "Off")
+                    else:
+                        side="start" if event.type in {"U","G"} else "end"
+                        key=side+"_enabled"
+                        if event.type in {"U","I"}:
+                            params[key]=not params.get(key,False)
+                            message=side.title()+" Extension • "+("On" if params[key] else "Off")
+                        else:
+                            params[key]=True
+                            direction=side+"_direction"
+                            params[direction]=architectural_recipes.cycle_extension_direction(params.get(direction,"TANGENT"),reverse=bool(event.shift))
+                            message=side.title()+" Direction • "+params[direction]
                     architectural_components.apply_parameters(controller,params,context)
-                    viewport_overlay.update_dimension_edit(mouse_region=mouse_region,
-                        hover_field="",message="Equal Quirks • "+("On" if params["equal_quirks"] else "Off"))
+                    viewport_overlay.update_dimension_edit(mouse_region=mouse_region,hover_field="",message=message)
                     viewport_overlay.tag_redraw_all(context)
                 except Exception as exc:
                     viewport_overlay.update_dimension_edit(message=f"Error • {exc}")

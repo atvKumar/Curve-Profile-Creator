@@ -23,7 +23,7 @@ class Extensions(unittest.TestCase):
         self.assertLess(math.dist(a,b), 1e-9)
 
     def test_opposite_and_continuity(self):
-        for ident in r.DIRECTIONAL_COMPONENTS-frozenset(r.semantic_paths.CORES):
+        for ident in r.DIRECTIONAL_COMPONENTS-r.semantic_paths.EXTENSION_IDS:
             parts = r.layout_recipe(ident, {"start_direction":"NEG_X","end_direction":"POS_X"})
             self.assertEqual(len(parts),3)
             self.assertPoint(point(parts[0],0),(0,0))
@@ -33,7 +33,7 @@ class Extensions(unittest.TestCase):
             self.assertPoint(r._rotate(parts[-1].geometry.end_tangent,parts[-1].rotation),(1,0))
 
     def test_independent_directions_preserve_core(self):
-        for ident in r.DIRECTIONAL_COMPONENTS-frozenset(r.semantic_paths.CORES):
+        for ident in r.DIRECTIONAL_COMPONENTS-r.semantic_paths.EXTENSION_IDS:
             a = r.layout_recipe(ident, {"start_direction":"NEG_X","end_direction":"POS_X"})
             b = r.layout_recipe(ident, {"start_direction":"POS_Y","end_direction":"CUSTOM","end_angle":math.pi/3})
             self.assertAlmostEqual(a[1].rotation,b[1].rotation)
@@ -44,7 +44,7 @@ class Extensions(unittest.TestCase):
                 self.assertPoint(point(left,1),point(right,0))
 
     def test_legacy_and_resize(self):
-        for ident in r.DIRECTIONAL_COMPONENTS-frozenset(r.semantic_paths.CORES):
+        for ident in r.DIRECTIONAL_COMPONENTS-r.semantic_paths.EXTENSION_IDS:
             self.assertEqual(r.layout_recipe(ident),r.layout_recipe(ident,{"start_direction":"TANGENT","end_direction":"TANGENT"}))
             p=r.scale_length_parameters(ident,{"start_direction":"NEG_Y","end_direction":"CUSTOM","end_angle":0.7,"equal_fillets":False,"fillet_a":.01,"fillet_b":.02},2)
             self.assertAlmostEqual(p["fillet_a"],.02)
@@ -53,7 +53,7 @@ class Extensions(unittest.TestCase):
             self.assertAlmostEqual(p["end_angle"],.7)
 
     def test_directional_residual(self):
-        for ident in r.DIRECTIONAL_COMPONENTS-frozenset(r.semantic_paths.CORES):
+        for ident in r.DIRECTIONAL_COMPONENTS-r.semantic_paths.EXTENSION_IDS:
             old = r.layout_recipe(ident, {"start_direction":"NEG_X","end_direction":"POS_X"})
             new = r.layout_recipe(ident, {"start_direction":"POS_Y","end_direction":"NEG_Y","arc_depth":.008})
             for anchor in (0,1):

@@ -128,3 +128,17 @@ from Delete Last can be reused. No automatic closure or intersection detection.
 No schema or preset change. Each repeat is an undoable operator. Test native
 Line, arc, flipped/reversed anchors, packed multi-part components, edited
 parameters, repeated presses, occupied exit, undo and non-CPC shortcuts.
+
+## G4.4.1 — Universal outer fillets
+All thirteen visible component types now support one shared optional start/end
+extension wrapper. Newly placed Line, Chamfer, V-Groove, Rebate, Nose+Cove and
+Scotia use new semantic path IDs, reusing legacy analytic core geometry and
+icons. Chamfer is a plain diagonal core with its historical pair of horizontal
+fillets enabled on catalogue selection; the sides can now be independent.
+Old multi-child recipe IDs remain editable and are not silently converted.
+Existing Step and Quirk Bead paths accept optional outer lines (default off).
+U/I toggle ends; F/J edit length (cycle a repeated key to the original core
+field); G/B cycle directions, Shift reverses; Q links outer lengths; Shift+Q
+links internal steps/quirks. The same extension actions work in E edit mode.
+Native manual controls use the same parameter authority. No preset/recipe
+format bump, but older builds do not understand the six new path IDs.

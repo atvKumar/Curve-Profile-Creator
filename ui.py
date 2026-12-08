@@ -93,12 +93,39 @@ def _draw_primitive_params(layout, owner, primitive_id, prefix="parametric_"):
             row.prop(owner, prefix + "convex_fullness", text="Convex")
 
 
+def _draw_outer_extensions(layout,owner,prefix):
+    box=layout.box()
+    box.label(text="End Fillets / Extensions")
+    row=box.row(align=True)
+    row.prop(owner,prefix+"start_enabled",text="Start")
+    row.prop(owner,prefix+"end_enabled",text="End")
+    box.prop(owner,prefix+"equal_fillets",text="Equal Lengths")
+    if getattr(owner,prefix+"equal_fillets"):
+        box.prop(owner,prefix+"fillet_a",text="Fillet Length")
+    else:
+        row=box.row(align=True)
+        row.prop(owner,prefix+"fillet_a",text="Start Length")
+        row.prop(owner,prefix+"fillet_b",text="End Length")
+    for side in ("start","end"):
+        box.prop(owner,prefix+side+"_direction",text=side.title()+" Direction")
+        if getattr(owner,prefix+side+"_direction")=="CUSTOM":
+            box.prop(owner,prefix+side+"_angle",text="Angle")
+    box.label(text="U/I Toggle • F/J Length • Q Equal")
+    box.label(text="G/B Direction • Shift reverse")
+
+
 def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
     """Draw the curated packed public parameters for one Architectural Component."""
     def prop(name, text=None, **kwargs):
         layout.prop(owner, prefix + name, text=text or "", **kwargs)
 
     from . import semantic_paths
+    outer=component_id in semantic_paths.EXTENSION_IDS
+    component_id=semantic_paths.WRAPPED.get(component_id,component_id)
+    if outer and component_id=="LINE":
+        prop("width","Length")
+        _draw_outer_extensions(layout,owner,prefix)
+        return
     if component_id == "STEP_PROFILE":
         prop("step_count","Steps")
         prop("equal_steps","Equal Steps")
@@ -112,7 +139,8 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
             prop("nose_projection","Projection")
             prop("nose_depth","Nose Depth")
         layout.label(text="W/H tread/rise • N count • K index")
-        layout.label(text="D/F nose size • M nose type • Q equal")
+        layout.label(text="D/F nose size • M nose type • Shift+Q equal")
+        if outer: _draw_outer_extensions(layout,owner,prefix)
         return
     if component_id == "QUIRK_BEAD":
         prop("width","Bead Chord")
@@ -134,7 +162,8 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
                     row.prop(owner,prefix+"quirk_"+side+"_width",text=side.title()+" Width")
                     row.prop(owner,prefix+"quirk_"+side+"_depth",text="Depth")
             layout.label(text="F/J Start • H/T End")
-        layout.label(text="W/D bead • Q Equal • M mode (place)")
+        layout.label(text="W/D bead • Shift+Q Equal • M mode")
+        if outer: _draw_outer_extensions(layout,owner,prefix)
         return
     fillet_components = {
         'OVOLO_FILLETS', 'CAVETTO_FILLETS',
@@ -149,10 +178,11 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
         row = layout.row(align=True)
         row.prop(owner, prefix + "width", text="Run")
         row.prop(owner, prefix + "height", text="Rise")
-        prop("fillet_a", "Fillet")
-        hint = layout.row()
-        hint.enabled = False
-        hint.label(text="Equal horizontal fillets • diagonal angle derived from Run/Rise")
+        if not outer:
+            prop("fillet_a", "Fillet")
+            hint = layout.row()
+            hint.enabled = False
+            hint.label(text="Equal horizontal fillets • diagonal angle derived from Run/Rise")
 
     if component_id == 'V_GROOVE':
         row = layout.row(align=True)
@@ -203,12 +233,7 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
             row.prop(owner, prefix + "concave_fullness", text="Concave")
             row.prop(owner, prefix + "convex_fullness", text="Convex")
 
-    if component_id in fillet_components:
-        if component_id in semantic_paths.CORES:
-            row=layout.row(align=True)
-            row.prop(owner,prefix+"start_enabled",text="Start Extension")
-            row.prop(owner,prefix+"end_enabled",text="End Extension")
-            layout.label(text="U/I toggle ends during placement")
+    if component_id in fillet_components and not outer:
         prop("equal_fillets", "Equal Fillets")
         if getattr(owner, prefix + "equal_fillets"):
             prop("fillet_a", "Fillet")
@@ -221,7 +246,7 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
         prop("fascia", "Start Fascia")
         prop("fillet_a", "End Fillet")
 
-    if component_id in architectural_recipes.DIRECTIONAL_COMPONENTS:
+    if component_id in architectural_recipes.DIRECTIONAL_COMPONENTS and not outer:
         directions = layout.column(align=True)
         directions.label(text="Extension Directions (Local)")
         directions.label(text="G: Start direction • B: End direction")
@@ -316,6 +341,8 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
             row = layout.row(align=True)
             row.prop(owner, prefix + "tread2", text="Tread 2")
             row.prop(owner, prefix + "rise2", text="Rise 2")
+
+    if outer: _draw_outer_extensions(layout,owner,prefix)
 
 
 def _selected_cpc_part(context):
@@ -430,7 +457,7 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text="0.5.0 development • G4.4 Construction Workflow", icon='INFO')
+        row.label(text="0.5.0 development • G4.4.1 Universal End Fillets", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
         addon = context.preferences.addons.get(__package__)
@@ -483,6 +510,8 @@ class CPC_PT_Main(Panel):
             'OVOLO_PROFILE': "Ovolo", 'CAVETTO_PROFILE': "Cavetto", 'TORUS_PROFILE': "Torus",
             'CYMA_RECTA_PROFILE': "Cyma R.", 'CYMA_REVERSA_PROFILE': "Cyma Rev.",
             'QUIRK_BEAD': "Quirk Bead", 'STEP_PROFILE': "Step",
+            'LINE_PROFILE':"Line",'CHAMFER_PROFILE':"Chamfer",'V_GROOVE_PROFILE':"V-Groove",
+            'REBATE_PROFILE':"Rebate",'NOSE_COVE_PROFILE':"Nose/Cove",'SCOTIA_PROFILE':"Scotia",
         }
         for group, ident, label, _ in component_palette.VISIBLE_CATALOGUE:
             icon_id = component_palette.icon_id(ident)

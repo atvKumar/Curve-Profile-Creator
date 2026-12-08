@@ -4,10 +4,21 @@ import math
 
 CORES={"OVOLO_PROFILE":"OVOLO","CAVETTO_PROFILE":"CAVETTO",
        "CYMA_RECTA_PROFILE":"CYMA_RECTA","CYMA_REVERSA_PROFILE":"CYMA_REVERSA","TORUS_PROFILE":"TORUS"}
-ITEMS=tuple((k,v.replace("_"," ").title(),"Optional independent end extensions") for k,v in CORES.items())+(
+# New IDs preserve the legacy multi-child recipes and their junctions.
+WRAPPED={"LINE_PROFILE":"LINE","CHAMFER_PROFILE":"CHAMFER",
+         "V_GROOVE_PROFILE":"V_GROOVE","REBATE_PROFILE":"REBATE",
+         "NOSE_COVE_PROFILE":"NOSE_COVE","SCOTIA_PROFILE":"CLASSICAL_SCOTIA"}
+WRAPPED_ITEMS=(("LINE_PROFILE","Line","Straight fascia with optional end extensions"),
+               ("CHAMFER_PROFILE","Chamfer","Diagonal splay with optional end fillets"),
+               ("V_GROOVE_PROFILE","V-Groove","V groove with optional end fillets"),
+               ("REBATE_PROFILE","Rebate / Notch","Recess with optional end fillets"),
+               ("NOSE_COVE_PROFILE","Nose + Cove","Compound curve with optional end fillets"),
+               ("SCOTIA_PROFILE","Scotia","Classical or optical Scotia with optional end fillets"))
+ITEMS=tuple((k,v.replace("_"," ").title(),"Optional independent end extensions") for k,v in CORES.items())+WRAPPED_ITEMS+(
     ("QUIRK_BEAD","Quirk Bead","Convex bead with optional recessed quirks"),
     ("STEP_PROFILE","Step","Variable step count with independent treads and rises and nosing"),)
 IDS=frozenset(k for k,_,_ in ITEMS)
+EXTENSION_IDS=IDS
 NOSES=(("NONE","None","Plain step"),("SQUARE","Square","Square projecting nose"),
        ("ROUND","Half Round","Half-elliptic nose"),("OVOLO","Ovolo","Quarter-elliptic nose"))
 QUIRKS=(("BOTH","Double","Both quirks"),("START","Start","Start quirk"),
@@ -100,13 +111,25 @@ def generate(kind,values):
                         fullness=p["fullness"],concave_fullness=p["concave_fullness"],
                         convex_fullness=p["convex_fullness"],arc_construction_mode=p["arc_construction_mode"],
                         arc_depth=p["arc_depth"])
-        a,z=core.segments[0].p0,core.segments[-1].p1
-        ds=direction(p.get("start_direction","NEG_X"),p.get("start_angle",math.pi),tuple(-x for x in core.start_tangent))
-        de=direction(p.get("end_direction","POS_X"),p.get("end_angle",0.),core.end_tangent)
-        start=tuple(a[i]+ds[i]*p["fillet_a"] for i in (0,1)) if p["start_enabled"] else a
-        end=tuple(z[i]+de[i]*p["fillet_b"] for i in (0,1)) if p["end_enabled"] else z
-        line(out,start,a);out.extend(core.segments);line(out,z,end)
-        out=[map_span(s,lambda q:tuple(q[i]-start[i] for i in (0,1))) for s in out]
+        out.extend(core.segments)
+    elif kind in WRAPPED:
+        old=WRAPPED[kind]
+        if old=="LINE":
+            out.extend(g.make_line(p["width"]).segments)
+        elif old=="CHAMFER":
+            line(out,(0.,0.),(p["width"],p["height"]))
+        elif old in {"V_GROOVE","REBATE"}:
+            from . import constructed_shapes
+            points,_=constructed_shapes.local_path(old,p)
+            for a,b in zip(points,points[1:]): line(out,a,b)
+        else:
+            # Flatten the original analytic layout, not sampled geometry.
+            from . import architectural_recipes as recipes
+            for item in recipes.layout_recipe(old,p):
+                out.extend(map_span(span,lambda q:recipes._transform_point(q,item.translation,item.rotation))
+                           for span in item.geometry.segments)
+            if old=="CLASSICAL_SCOTIA" and p.get("scotia_mode")=="OPTICAL":
+                p["scotia_warning"]=item.geometry.parameters.get("scotia_warning","")
     elif kind=="QUIRK_BEAD":
         start=p["quirk_mode"] in ("START","BOTH");end=p["quirk_mode"] in ("END","BOTH")
         y=p["quirk_start_width"] if start else 0.
@@ -153,6 +176,16 @@ def generate(kind,values):
             line(out,(x,ny),(nx,ny))
             x,y=nx,ny
     else: raise ValueError("Unknown semantic path: "+str(kind))
+    # One shared optional outer-line wrapper for every catalogue component.
+    a,z=out[0].p0,out[-1].p1
+    t0,t1=g._tangents(out)
+    ds=direction(p.get("start_direction","NEG_X"),p.get("start_angle",math.pi),tuple(-x for x in t0))
+    de=direction(p.get("end_direction","POS_X"),p.get("end_angle",0.),t1)
+    start=tuple(a[i]+ds[i]*positive(p.get("fillet_a",.005)) for i in (0,1)) if p["start_enabled"] else a
+    end=tuple(z[i]+de[i]*positive(p.get("fillet_b",.005)) for i in (0,1)) if p["end_enabled"] else z
+    extended=[]
+    line(extended,start,a);extended.extend(out);line(extended,z,end)
+    out=[map_span(span,lambda q:tuple(q[i]-start[i] for i in (0,1))) for span in extended]
     pinned=[]
     for s in out:
         if pinned:
@@ -164,4 +197,5 @@ def generate(kind,values):
     # Derived join hints describe the actual path endpoints.
     p["path_kind"]=kind
     return g._geometry("SEMANTIC_PATH",dict((key,label) for key,label,_ in ITEMS)[kind],pinned,
-                       start_join="HARD",end_join="HARD",parameters=p,construction="SEMANTIC_PATH_V1")
+                       start_join="HARD",end_join="HARD",parameters=p,construction="SEMANTIC_PATH_V1",
+                       straight=kind=="LINE_PROFILE" and len(pinned)==1)

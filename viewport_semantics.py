@@ -103,7 +103,7 @@ def _architectural_fields(selected, controller):
         params=architectural_components.controller_parameters(controller)
         for desc in placement_parameters.architectural_parameters(component_id,params):
             fields.append(_field(desc.field,desc.label,controller,"cpc_arch_"+desc.field,
-                          kind="COUNT" if desc.semantic=="COUNT" else "LENGTH"))
+                          kind={"COUNT":"COUNT","SIGNED_LENGTH":"SIGNED_LENGTH","FACTOR":"FACTOR"}.get(desc.semantic,"LENGTH")))
         return fields
 
     if component_id in _ARC_PACKED:
@@ -588,9 +588,12 @@ def apply_edit_value(obj, field_id, value, state, context=None):
         field=field_by_id(obj,field_id)
         if field is None: raise ValueError("Path field no longer available")
         value=float(value)
-        if not math.isfinite(value) or value<=0: raise ValueError("Enter a positive finite value")
+        if not math.isfinite(value) or (field.kind!="SIGNED_LENGTH" and value<=0):
+            raise ValueError("Enter a finite value (positive for unsigned fields)")
         key=field.prop_name.removeprefix("cpc_arch_")
         params=dict(state["params"])
+        if key=="scotia_p2_y":
+            value=max(value,params["scotia_p1_y"]+max(params["height"]*1e-5,1e-9))
         if key=="fillet_a": params["start_enabled"]=True
         if key=="fillet_b":
             params["end_enabled"]=True
@@ -683,9 +686,9 @@ def shortcut_fields(obj, key):
     from . import semantic_paths,placement_parameters
     controller=architectural_components.controller_for(obj) if obj and obj.get("cpc_arch_instance_id") else None
     if controller and controller.get("cpc_arch_component_id") in semantic_paths.IDS:
-        desc=placement_parameters.by_hotkey(placement_parameters.architectural_parameters(
+        descriptors=placement_parameters.by_hotkey_all(placement_parameters.architectural_parameters(
             controller.get("cpc_arch_component_id"),architectural_components.controller_parameters(controller)),key)
-        return tuple(f for f in fields if desc and f.field_id==desc.field and f.editable)
+        return tuple(f for desc in descriptors for f in fields if f.field_id==desc.field and f.editable)
     preferred = {
         'L': ("length", "scotia_start_tension"),
         'T': ("scotia_end_tension",),

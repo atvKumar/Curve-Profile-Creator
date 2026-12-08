@@ -628,18 +628,23 @@ def _sync_scene_quirks(self, _context):
 
 def _update_arch_component_defaults(self, _context):
     component_id = str(getattr(self, "arch_component", "") or "").upper()
-    if component_id in semantic_paths.CORES:
-        self.arch_start_enabled=False
-        self.arch_end_enabled=False
+    if component_id in semantic_paths.EXTENSION_IDS:
+        # New selections start bare except Chamfer, whose historical shape
+        # includes equal horizontal fillets directed towards local -X.
+        chamfer=component_id=="CHAMFER_PROFILE"
+        self.arch_start_enabled=chamfer
+        self.arch_end_enabled=chamfer
         self.arch_start_direction='NEG_X'
-        self.arch_end_direction='POS_X'
+        self.arch_end_direction='NEG_X' if chamfer else 'POS_X'
+        if chamfer: self.arch_equal_fillets=True
+    if component_id in semantic_paths.CORES:
         self.arch_arc_construction_mode='ARC_DEPTH'
         self.arch_arc_depth=primitive_geometry.default_arc_depth_for_primitive(semantic_paths.CORES[component_id],self.arch_width)
     if component_id=="QUIRK_BEAD":
         self.arch_width=.020
         self.arch_arc_depth=.010
         return
-    if component_id == 'CLASSICAL_SCOTIA':
+    if component_id in {'CLASSICAL_SCOTIA','SCOTIA_PROFILE'}:
         try:
             # Height/3 gives lower:upper radius = 2:1, a canonical compass
             # starting proportion while remaining directly editable through W/H.
@@ -657,7 +662,7 @@ def _update_arch_component_defaults(self, _context):
             pass
         return
 
-    if component_id == 'NOSE_COVE':
+    if component_id in {'NOSE_COVE','NOSE_COVE_PROFILE'}:
         try:
             self.arch_arc_construction_mode = 'ARC_DEPTH'
             self.arch_arc_depth = primitive_geometry.default_torus_arc_depth(float(self.arch_width))
@@ -900,7 +905,7 @@ class CPC_PG_Settings(PropertyGroup):
             ('CONSTRUCTED', "Constructed", "Place a packed shape assembled from canonical local line geometry"),
             ('ARCH', "Architectural", "Place a packed multi-part architectural component"),
         ),
-        default='BASIC',
+        default='ARCH',
     )
 
     constructed_shape: EnumProperty(
@@ -914,7 +919,7 @@ class CPC_PG_Settings(PropertyGroup):
         name="Architectural Component",
         description="Common architectural composition built from ordinary CPC parts",
         items=ARCHITECTURAL_COMPONENT_ITEMS,
-        default='OVOLO_PROFILE',
+        default='LINE_PROFILE',
         update=_update_arch_component_defaults,
     )
 

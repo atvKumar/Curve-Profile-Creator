@@ -15,7 +15,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
 from bpy_extras import view3d_utils
 
-from . import interaction_units, library, viewport_semantics, architectural_components
+from . import interaction_units, library, viewport_semantics, architectural_components, semantic_paths, placement_parameters
 
 
 _HANDLER_3D = None
@@ -636,6 +636,11 @@ def _draw_selected_semantic_hud(context, obj):
         quirk_keys={"quirk_start_width":"F","quirk_start_depth":"J",
                     "quirk_end_width":"H","quirk_end_depth":"T"}
         key = optical_keys.get(field.field_id, quirk_keys.get(field.field_id,""))
+        controller=architectural_components.controller_for(obj) if obj.get("cpc_arch_instance_id") else None
+        if controller and controller.get("cpc_arch_component_id") in semantic_paths.EXTENSION_IDS:
+            descriptors=placement_parameters.architectural_parameters(controller.get("cpc_arch_component_id"),
+                architectural_components.controller_parameters(controller))
+            key=next((desc.hotkey for desc in descriptors if desc.field==field.field_id),"")
         prefix = f"[{key}] {field.label}  " if key else f"{field.label}  "
         rows.append((prefix+value_text,color,
                      field.field_id if edit_active and field.editable else "",prefix))
@@ -644,7 +649,14 @@ def _draw_selected_semantic_hud(context, obj):
         rows.append(("Shift fine • Ctrl snap",_COLOR_MUTED,"",""))
         if viewport_semantics.target_kind(obj) == "COMPONENT":
             controller=architectural_components.controller_for(obj)
-            if controller and controller.get("cpc_arch_component_id")=="QUIRK_BEAD":
+            if controller and controller.get("cpc_arch_component_id") in semantic_paths.EXTENSION_IDS:
+                rows.append(("U/I toggle • F/J fillets • Q equal",_COLOR_MUTED,"",""))
+                rows.append(("G/B direction • repeat F/J for core",_COLOR_MUTED,"",""))
+                if controller.get("cpc_arch_component_id") in {"QUIRK_BEAD","STEP_PROFILE"}:
+                    rows.append(("Shift+Q equal steps/quirks • Tab anchor",_COLOR_MUTED,"",""))
+                else:
+                    rows.append(("Tab anchor • Esc exit",_COLOR_MUTED,"",""))
+            elif controller and controller.get("cpc_arch_component_id")=="QUIRK_BEAD":
                 equal=bool(getattr(controller,"cpc_arch_equal_quirks",False))
                 rows.append(("W/D bead • F/J both quirks" if equal else "W/D bead • F/J start • H/T end",_COLOR_MUTED,"",""))
                 rows.append((f"Q Equal {'On' if equal else 'Off'} • Tab anchor",_COLOR_MUTED,"",""))

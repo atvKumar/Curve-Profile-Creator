@@ -3,7 +3,7 @@ from pathlib import Path
 
 import bpy.utils.previews
 
-from . import architectural_recipes, constructed_shapes
+from . import architectural_recipes, constructed_shapes, semantic_paths
 from .properties import PARAMETRIC_PART_ITEMS
 
 _ICON_DIR = Path(__file__).resolve().parent / "icons"
@@ -28,7 +28,11 @@ LEGACY_HIDDEN = frozenset({
     "FASCIA_OVOLO_FILLET","FASCIA_CAVETTO_FILLET","SIMPLE_SCOTIA",
     "SINGLE_STEP","DOUBLE_STEP",
 })
-VISIBLE_CATALOGUE = tuple(item for item in CATALOGUE if item[1] not in LEGACY_HIDDEN)
+_REPLACEMENTS = {old:new for new,old in semantic_paths.WRAPPED.items()}
+LEGACY_HIDDEN = LEGACY_HIDDEN | frozenset(_REPLACEMENTS)
+VISIBLE_CATALOGUE = tuple(_BY_ID[_REPLACEMENTS.get(item[1],item[1])]
+    for item in CATALOGUE if item[1] not in _REPLACEMENTS.values()
+    and (item[1] not in LEGACY_HIDDEN or item[1] in _REPLACEMENTS))
 
 
 def entry(component_id):
@@ -39,7 +43,7 @@ def entry(component_id):
 def asset_path(component_id):
     if component_id not in _BY_ID:
         raise ValueError(f"Unknown CPC component: {component_id}")
-    return _ICON_DIR / (component_id + ".png")
+    return _ICON_DIR / (semantic_paths.WRAPPED.get(component_id,component_id) + ".png")
 
 
 def icon_id(component_id):

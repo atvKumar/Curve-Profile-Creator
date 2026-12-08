@@ -46,7 +46,7 @@ DIRECTIONAL_COMPONENTS = frozenset({
     'OVOLO_FILLETS', 'CAVETTO_FILLETS',
     'CYMA_RECTA_FILLETS', 'CYMA_REVERSA_FILLETS',
     'FASCIA_OVOLO_FILLET', 'FASCIA_CAVETTO_FILLET',
-}) | frozenset(semantic_paths.CORES)
+}) | semantic_paths.EXTENSION_IDS
 EXTENSION_DIRECTION_ITEMS = (
     ('NEG_X', "-X / Left", "Extend away from the core towards local negative X"),
     ('POS_X', "+X / Right", "Extend away from the core towards local positive X"),
@@ -58,7 +58,7 @@ EXTENSION_DIRECTION_ITEMS = (
 _DIRECTIONS = frozenset(item[0] for item in EXTENSION_DIRECTION_ITEMS)
 FILLET_PAIR_COMPONENTS = frozenset({
     'OVOLO_FILLETS', 'CAVETTO_FILLETS', 'CYMA_RECTA_FILLETS', 'CYMA_REVERSA_FILLETS',
-}) | frozenset(semantic_paths.CORES)
+}) | semantic_paths.EXTENSION_IDS
 # Cycle in angular order so each press turns the extension by a quarter turn,
 # followed by the geometry-derived tangent mode. Custom stays a panel option.
 DIRECTION_CYCLE = ("NEG_X", "POS_Y", "POS_X", "NEG_Y", "TANGENT")
@@ -85,7 +85,7 @@ def extension_shortcut_lines(params, component_id):
         lengths += " • Q Equal " + ("On" if params.get("equal_fillets", True) else "Off")
     else:
         lengths = "F Fascia • J End Fillet"
-    if component_id in semantic_paths.CORES:
+    if component_id in semantic_paths.EXTENSION_IDS:
         lengths += " • U/I toggle ends"
         start += " on" if params.get("start_enabled") else " off"
         end += " on" if params.get("end_enabled") else " off"
@@ -166,7 +166,7 @@ def normalize_parameters(component_id: str, values=None) -> Dict[str, float | bo
         p[key] = _positive(p.get(key), DEFAULT_PARAMETERS[key])
 
     if not has_arc_depth:
-        if component_id in {'NOSE_COVE','TORUS_PROFILE','QUIRK_BEAD'}:
+        if component_id in {'NOSE_COVE','NOSE_COVE_PROFILE','TORUS_PROFILE','QUIRK_BEAD'}:
             p["arc_depth"] = primitive_geometry.default_torus_arc_depth(p["width"])
         else:
             p["arc_depth"] = primitive_geometry.default_arc_depth(p["width"])
@@ -201,7 +201,7 @@ def normalize_parameters(component_id: str, values=None) -> Dict[str, float | bo
         p["arc_depth"] = solution.first.sagitta
         p["bias"] = solution.bias
 
-    if component_id == 'CLASSICAL_SCOTIA':
+    if component_id in {'CLASSICAL_SCOTIA','SCOTIA_PROFILE'}:
         p.update(scotia_geometry.normalize(p["height"], values))
         if p["scotia_mode"] == "OPTICAL":
             if not has_width:
@@ -231,7 +231,7 @@ def normalize_parameters(component_id: str, values=None) -> Dict[str, float | bo
         # the new creation defaults. Never silently reinterpret legacy curves.
         for side in ("start", "end"):
             key = side + "_direction"
-            default=("NEG_X" if side=="start" else "POS_X") if component_id in semantic_paths.CORES else "TANGENT"
+            default=("NEG_X" if side=="start" else "POS_X") if component_id in semantic_paths.EXTENSION_IDS else "TANGENT"
             direction = str(p.get(key, default)).upper()
             p[key] = direction if direction in _DIRECTIONS else "TANGENT"
             key = side + "_angle"
@@ -267,7 +267,7 @@ def scale_length_parameters(component_id: str, values, factor: float) -> Dict[st
     scaled = dict(source)
     for key in LENGTH_PARAMETER_KEYS:
         scaled[key] = max(float(source[key]) * factor, 1.0e-6)
-    if component_id == "CLASSICAL_SCOTIA":
+    if component_id in {"CLASSICAL_SCOTIA","SCOTIA_PROFILE"}:
         for key in scotia_geometry.COORD_KEYS:
             scaled[key] = float(source[key]) * factor
     if component_id in semantic_paths.IDS: semantic_paths.scale_options(scaled,factor)

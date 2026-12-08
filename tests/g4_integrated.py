@@ -26,7 +26,7 @@ class Integrated(unittest.TestCase):
         self.assertTrue(all(math.isfinite(x) for q in segs for z in (q.p0,q.h0,q.h1,q.p1) for x in z))
         return segs
     def test_extensions(self):
-        for ident in s.CORES:
+        for ident in s.EXTENSION_IDS:
             bare=self.check(ident,{})
             for side in ("NEG_X","POS_X","NEG_Y","POS_Y","TANGENT","CUSTOM"):
                 segs=self.check(ident,{"start_enabled":True,"end_enabled":True,"start_direction":side,"end_direction":side})
