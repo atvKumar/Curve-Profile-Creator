@@ -721,6 +721,11 @@ def _update_library_preference(self, context):
     user_profiles.on_preference_library_path_changed(self, context)
 
 
+def _update_repeat_shortcut(self, context):
+    from . import operators
+    operators.refresh_repeat_keymap(context)
+
+
 class CPC_AddonPreferences(AddonPreferences):
     bl_idname = __package__
 
@@ -735,6 +740,25 @@ class CPC_AddonPreferences(AddonPreferences):
         default='BUILD',
     )
 
+    auto_place: BoolProperty(
+        name="Auto Place",
+        description="Start interactive placement when selecting a catalogue component",
+        default=False,
+    )
+
+    repeat_shortcut: EnumProperty(
+        name="Tangent Repeat Shortcut",
+        description="Only overrides this shortcut for a selected placed CPC component in the active Build session",
+        items=(
+            ('SHIFT_R',"Shift+R","Repeat along the tangent"),
+            ('SPACE',"Spacebar","Repeat along the tangent"),
+            ('SHIFT_SPACE',"Shift+Space","Repeat along the tangent"),
+            ('NONE',"None","Use the sidebar button only"),
+        ),
+        default='SHIFT_R',
+        update=_update_repeat_shortcut,
+    )
+
     user_profile_library_path: StringProperty(
         name="User Profile Library",
         description="Persistent CPC User Profile library folder; blank uses Blender extension user storage",
@@ -746,12 +770,16 @@ class CPC_AddonPreferences(AddonPreferences):
     def draw(self, context):
         layout = self.layout
         layout.prop(self, "user_profile_library_path", text="User Profile Library")
+        layout.prop(self,"auto_place")
+        layout.prop(self,"repeat_shortcut")
         note = layout.row()
         note.enabled = False
         note.label(text="Custom folders are reused across Blender files; blank uses extension-managed storage")
 
 
 class CPC_PG_Settings(PropertyGroup):
+    auto_place: BoolProperty(name="Auto Place",default=False)
+
     ui_tab: EnumProperty(
         name="CPC Workspace",
         description="Choose the visible CPC workflow",

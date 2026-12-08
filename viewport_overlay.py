@@ -282,6 +282,10 @@ def dimension_edit_active():
     return bool(_STATE.active and _STATE.mode == "DIMENSION_EDIT")
 
 
+def interaction_active():
+    return bool(_STATE.active)
+
+
 def hovered_dimension():
     return _STATE.hover_field
 

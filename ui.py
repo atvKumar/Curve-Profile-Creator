@@ -357,6 +357,15 @@ class CPC_OT_SelectPaletteComponent(Operator):
             settings.construction_kind = group
         if getattr(settings, field) != ident:
             setattr(settings, field, ident)
+        addon = context.preferences.addons.get(__package__)
+        owner = addon.preferences if addon and hasattr(addon.preferences,"auto_place") else settings
+        if owner.auto_place and not viewport_overlay.interaction_active():
+            # Launch the same modal used by the existing Place Component button.
+            op = bpy.ops.cpc.place_part if group=='BASIC' else bpy.ops.cpc.place_architectural_component
+            if op.poll():
+                result=op('INVOKE_DEFAULT')
+                if 'CANCELLED' in result:
+                    return {'CANCELLED'}
         return {'FINISHED'}
 
 
@@ -421,7 +430,7 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text="0.5.0 development • G4.3.4 Stable HUD / Manual Edit", icon='INFO')
+        row.label(text="0.5.0 development • G4.4 Construction Workflow", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
         addon = context.preferences.addons.get(__package__)
@@ -443,7 +452,15 @@ class CPC_PT_Main(Panel):
 
     def _draw_construction(self, layout, context, settings):
         box = layout.box()
-        box.label(text="Components", icon='CURVE_BEZCURVE')
+        header = box.row(align=True)
+        header.label(text="Components", icon='CURVE_BEZCURVE')
+        addon = context.preferences.addons.get(__package__)
+        owner = addon.preferences if addon and hasattr(addon.preferences,"auto_place") else settings
+        header.prop(owner,"auto_place",text="Auto Place",toggle=True)
+        shortcut = getattr(owner,"repeat_shortcut","SHIFT_R")
+        label = {"SHIFT_R":"Shift+R","SPACE":"Space","SHIFT_SPACE":"Shift+Space","NONE":""}.get(shortcut,"")
+        box.operator("cpc.repeat_along_tangent",
+                     text="Repeat Along Tangent"+(f" ({label})" if label else ""),icon='DUPLICATE')
         field = {'BASIC': 'parametric_part',
                  'CONSTRUCTED': 'constructed_shape',
                  'ARCH': 'arch_component'}[settings.construction_kind]

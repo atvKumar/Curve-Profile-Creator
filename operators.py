@@ -8,7 +8,7 @@ from mathutils import Matrix, Vector, geometry as mu_geometry
 from bpy_extras import view3d_utils
 
 from . import architectural_components, architectural_recipes, compound_geometry, connected_transforms, geometry, interaction_units, junctions, library, placement_parameters, primitives, profile_presets, profile_transforms, properties, primitive_geometry, semantic_gestures, user_profiles, viewport_overlay, viewport_semantics
-from . import EXTENSION_VERSION, construction_snap, draw_geometry, semantic_paths
+from . import EXTENSION_VERSION, construction_snap, draw_geometry, semantic_paths, tangent_repeat
 
 
 def _settings(context):
@@ -1348,6 +1348,8 @@ class CPC_OT_PlacePart(Operator):
                         target_obj,
                         int(target_endpoint),
                     )
+            # Entry is the placement endpoint, not the mutable edit anchor.
+            self._obj["cpc_repeat_entry"] = int(self.anchor_index)
             context.workspace.status_text_set(None)
             _clear_placement_overlay(self)
             self._obj = None
@@ -1392,6 +1394,7 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
     bl_idname = "cpc.place_architectural_component"
     bl_label = "Place Packed Component"
     bl_description = "Place a packed Constructed Shape or Architectural Component built from connected CPC parts"
+    bl_options = {'REGISTER', 'UNDO', 'BLOCKING'}
 
     _parts = None
     _local_matrices = None
@@ -1643,6 +1646,7 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
         architectural_components.initialise_instance(
             parts, self._component_id, self._arch_params, anchor_index=self.anchor_index
         )
+        parts[0]["cpc_repeat_entry"] = int(self.anchor_index)
 
         # Remove only the non-rendered placement proxy; the recipe children are
         # now normal CPC construction parts.
@@ -1725,6 +1729,129 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
         if not self._rotate_mode and not self._dimension_mode and event.value == 'PRESS' and event.type in {'LEFTMOUSE', 'RET', 'NUMPAD_ENTER'}:
             return self._finalize(context)
         return CPC_OT_PlacePart.modal(self, context, event)
+
+
+def _repeat_source(context):
+    """Use only a successful placement in this active construction session."""
+    if getattr(context,"mode","") != 'OBJECT' or not getattr(context,"scene",None):
+        return None
+    settings = getattr(context.scene,"cpc_settings",None)
+    if not settings or viewport_overlay.interaction_active():
+        return None
+    addon = context.preferences.addons.get(__package__)
+    owner = addon.preferences if addon and hasattr(addon.preferences,"ui_tab") else settings
+    if owner.ui_tab != 'BUILD':
+        return None
+    obj = context.object
+    if not obj or not obj.get("cpc_parametric") or not junctions.reconnect_eligible(obj):
+        return None
+    controller = architectural_components.controller_for(obj) if obj.get("cpc_arch_instance_id") else obj
+    if not controller or "cpc_repeat_entry" not in controller:
+        return None
+    parts = architectural_components.instance_parts(controller) if controller.get("cpc_arch_instance_id") else [controller]
+    active = _active_builder_parts(context.scene,settings)
+    if not parts or any(part not in active or not junctions.reconnect_eligible(part) for part in parts):
+        return None
+    entry = int(controller["cpc_repeat_entry"])
+    if entry not in (0,1):
+        return None
+    return parts,entry
+
+
+def _repeat_exit_free(obj, endpoint, all_parts):
+    if junctions.hosted_attachment(obj,endpoint):
+        return False
+    existing = junctions.endpoint_id(obj,endpoint)
+    return not existing or not any(
+        junctions.endpoint_id(other,index)==existing
+        for other in all_parts for index in (0,1)
+        if not (other==obj and index==endpoint)
+    )
+
+
+class CPC_OT_RepeatAlongTangent(Operator):
+    bl_idname = "cpc.repeat_along_tangent"
+    bl_label = "Repeat Along Tangent"
+    bl_description = "Append an independent copy of the placed component to its outgoing endpoint, with tangent alignment"
+    bl_options = {'REGISTER','UNDO'}
+
+    @classmethod
+    def poll(cls,context):
+        return bool(context.area and context.area.type=='VIEW_3D' and _repeat_source(context))
+
+    def execute(self,context):
+        source = _repeat_source(context)
+        if not source:
+            return {'CANCELLED'}
+        parts,entry = source
+        settings = _settings(context)
+        exit_index = 1-entry
+        entry_obj = parts[0] if entry==0 else parts[-1]
+        exit_obj = parts[-1] if entry==0 else parts[0]
+        if not _repeat_exit_free(exit_obj,exit_index,_builder_parts(context.scene)):
+            self.report({'WARNING'},"Repeat stopped: the outgoing endpoint is already connected")
+            return {'CANCELLED'}
+        if any(part.parent or len(part.constraints) or len(part.data.splines)!=1 or
+               part.data.splines[0].use_cyclic_u for part in parts):
+            self.report({'WARNING'},"Repeat requires ordinary open CPC construction parts")
+            return {'CANCELLED'}
+        old_junction = junctions.endpoint_id(exit_obj,exit_index)
+        clones = []
+        try:
+            # The source's current native curve geometry is the exact placement
+            # snapshot. Rigidly transform the complete pack, including mirrors
+            # and child transforms, instead of reconstructing from scene defaults.
+            start = library.object_endpoint_world(entry_obj,entry)
+            end = library.object_endpoint_world(exit_obj,exit_index)
+            inward = -library.object_endpoint_outward_world(entry_obj,entry)
+            outward = library.object_endpoint_outward_world(exit_obj,exit_index)
+            delta = tangent_repeat.continuation_angle(inward,outward)
+            transform = Matrix.Translation(end) @ Matrix.Rotation(delta,4,'Z') @ Matrix.Translation(-start)
+            tolerance = max(1e-7,float(settings.merge_tolerance))
+            if abs((end-start).z)>tolerance:
+                raise ValueError("Repeat requires a planar CPC component")
+            for left,right in zip(parts,parts[1:]):
+                if (library.object_endpoint_world(left,1)-library.object_endpoint_world(right,0)).length>tolerance:
+                    raise ValueError("Packed component has disconnected internal endpoints")
+            seq = _next_seq(context.scene,settings)
+            coll = library.ensure_builder_collection(context.scene)
+            instance = f"arch-{uuid.uuid4()}" if parts[0].get("cpc_arch_instance_id") else ""
+            for index,part in enumerate(parts):
+                clone = part.copy()
+                clones.append(clone)
+                clone.data = part.data.copy()
+                coll.objects.link(clone)
+                clone.matrix_world = transform @ part.matrix_world
+                clone["cpc_component_id"] = f"cpc-{uuid.uuid4()}"
+                clone["cpc_seq"] = seq+index
+                clone["cpc_preview"] = False
+                clone.pop("cpc_repeat_entry",None)
+                if instance:
+                    clone["cpc_arch_instance_id"] = instance
+                junctions.clear_object(clone)
+                _set_part_edit_anchor(clone,entry)
+            clones[0]["cpc_repeat_entry"] = entry
+            if instance:
+                clones[0]["cpc_arch_anchor_index"] = entry
+            junctions.connect_chain(clones)
+            new_entry = clones[0] if entry==0 else clones[-1]
+            if (library.object_endpoint_world(new_entry,entry)-end).length>tolerance:
+                raise ValueError("Repeat endpoint alignment failed")
+            if (-library.object_endpoint_outward_world(new_entry,entry)).dot(outward)<0.99999:
+                raise ValueError("Repeat tangent alignment failed")
+            junctions.connect_endpoints(exit_obj,exit_index,new_entry,entry)
+        except Exception as exc:
+            junctions.set_endpoint_id(exit_obj,exit_index,old_junction)
+            for clone in reversed(clones):
+                _remove_part_object(clone)
+            self.report({'ERROR'},f"Repeat failed: {exc}")
+            return {'CANCELLED'}
+        for other in list(context.selected_objects):
+            other.select_set(False)
+        clones[0].select_set(True)
+        context.view_layer.objects.active = clones[0]
+        viewport_overlay.tag_redraw_all(context)
+        return {'FINISHED'}
 
 
 class CPC_OT_ViewportDimensionEdit(Operator):
@@ -4395,11 +4522,37 @@ class CPC_OT_ConvertSweepToMesh(Operator):
 
 
 _KEYMAPS = []
+_REPEAT_KEYMAP = None
+
+
+def refresh_repeat_keymap(context=None):
+    global _REPEAT_KEYMAP
+    if _REPEAT_KEYMAP:
+        km,kmi = _REPEAT_KEYMAP
+        try:
+            km.keymap_items.remove(kmi)
+        except Exception:
+            pass
+        _REPEAT_KEYMAP = None
+    context = context or bpy.context
+    wm = getattr(context,"window_manager",None)
+    keyconfig = getattr(wm.keyconfigs,"addon",None) if wm else None
+    if keyconfig is None:
+        return
+    addon = context.preferences.addons.get(__package__)
+    choice = getattr(addon.preferences,"repeat_shortcut","SHIFT_R") if addon else "SHIFT_R"
+    if choice == 'NONE':
+        return
+    key,shift = {'SHIFT_R':('R',True),'SPACE':('SPACE',False),'SHIFT_SPACE':('SPACE',True)}.get(choice,('R',True))
+    km = keyconfig.keymaps.new(name='Object Mode',space_type='EMPTY')
+    kmi = km.keymap_items.new("cpc.repeat_along_tangent",key,'PRESS',shift=shift,head=True)
+    _REPEAT_KEYMAP = (km,kmi)
 
 
 _CLASSES = (
     CPC_OT_PlacePart,
     CPC_OT_PlaceArchitecturalComponent,
+    CPC_OT_RepeatAlongTangent,
     CPC_OT_ViewportDimensionEdit,
     CPC_OT_SetEditAnchor,
     CPC_OT_AdjustPartRotation,
@@ -4439,6 +4592,7 @@ _CLASSES = (
 def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
+    refresh_repeat_keymap()
 
     # Object Mode E is intentionally CPC-contextual: the operator poll only
     # succeeds for a selected, placed CPC parametric part in the 3D View.
@@ -4465,6 +4619,14 @@ def register():
 
 
 def unregister():
+    global _REPEAT_KEYMAP
+    if _REPEAT_KEYMAP:
+        km,kmi = _REPEAT_KEYMAP
+        try:
+            km.keymap_items.remove(kmi)
+        except Exception:
+            pass
+        _REPEAT_KEYMAP = None
     for km, kmi in reversed(_KEYMAPS):
         try:
             km.keymap_items.remove(kmi)

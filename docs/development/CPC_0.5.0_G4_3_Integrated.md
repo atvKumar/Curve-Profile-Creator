@@ -108,3 +108,23 @@ and use existing RNA callbacks; exit E before opening it. No recipe, preset,
 or geometry changes. Runtime check: hover each row repeatedly, type varying
 lengths, scrub, cancel, resize viewport, and manually edit line, Scotia,
 Step and Quirk Bead with connected parts and the chosen edit anchor.
+
+## G4.4 — Construction workflow acceleration
+Auto Place is an opt-in persistent add-on preference; selecting a catalogue
+button starts the existing modal, while Off preserves selection/configuration.
+The manual Place Component button remains. Repeat Along Tangent (default
+Shift+R; Space, Shift+Space or None in preferences) operates only on a selected
+successfully placed parametric CPC component in the active Build session,
+not on preview, custom Bézier or committed profile objects. Each invocation
+copies independent native curve data and semantic properties for the whole
+component, including packed children; generates fresh component/instance IDs;
+recreates internal junctions; and aligns the original placement entry tangent
+with the previous outgoing tangent by one rigid XY transform. It joins the
+endpoints, preserves handedness and selects the new controller. The placement
+entry marker is distinct from the edit anchor and is local to construction
+objects (not stored in portable recipe records). Reopened profiles can append
+new placements and repeat them. A connected exit is rejected; dangling IDs
+from Delete Last can be reused. No automatic closure or intersection detection.
+No schema or preset change. Each repeat is an undoable operator. Test native
+Line, arc, flipped/reversed anchors, packed multi-part components, edited
+parameters, repeated presses, occupied exit, undo and non-CPC shortcuts.
