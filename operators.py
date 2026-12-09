@@ -3787,19 +3787,14 @@ class CPC_OT_SweepSelectedEdges(Operator):
             self.report({'ERROR'}, "Choose or commit an active profile first")
             return {'CANCELLED'}
 
-        # Resolve the complete profile through the same canonical state used by
-        # post-placement edits. This makes transform-before-sweep and
-        # transform-after-sweep consume identical profile geometry.
-        properties.ensure_profile_placement_applied(settings, context, profile)
-
         source = context.object
-        paths,cyclic_flags = geometry.selected_edge_paths_world(source,include_cyclic=True)
-        if not paths:
-            self.report({'ERROR'}, "Select one or more mesh edges in Edit Mode")
-            return {'CANCELLED'}
-
-        coll = library.ensure_sweep_collection(context.scene)
         try:
+            geometry.validate_bevel_profile(profile)
+            paths,cyclic_flags=geometry.selected_edge_paths_world(source,include_cyclic=True)
+            geometry.sweep_paths.validate_paths(paths,cyclic_flags,settings.sweep_path_mode)
+            # Resolve canonical profile placement only after input validation.
+            properties.ensure_profile_placement_applied(settings,context,profile)
+            coll=library.ensure_sweep_collection(context.scene)
             sweep = geometry.create_sweep_path(
                 name=f"CPC_Sweep_{source.name}",world_paths=paths,profile_obj=profile,
                 collection=coll,resolution=settings.path_resolution,
@@ -3816,13 +3811,7 @@ class CPC_OT_SweepSelectedEdges(Operator):
         sweep.select_set(True)
         context.view_layer.objects.active = sweep
 
-        smooth_ok, smooth_message = geometry.ensure_smooth_by_angle(
-            context, sweep, settings.smooth_angle, enabled=settings.smooth_by_angle
-        )
-        sweep["cpc_smooth_by_angle_enabled"] = bool(settings.smooth_by_angle and smooth_ok)
-        sweep["cpc_smooth_angle"] = float(settings.smooth_angle)
-        if settings.smooth_by_angle and not smooth_ok:
-            self.report({'WARNING'}, f"Sweep created, but Smooth by Angle was not added: {smooth_message}")
+        _finish_sweep_settings(self,context,sweep,settings)
 
         self.report({'INFO'}, f"Created {sweep.get('cpc_path_mode', '3D')} sweep '{sweep.name}' from {len(paths)} edge path(s)")
         return {'FINISHED'}
@@ -3859,6 +3848,7 @@ class CPC_OT_ApplyProfileToCurve(Operator):
             self.report({'ERROR'},"Choose a committed CPC profile and a separate path")
             return {'CANCELLED'}
         try:
+            geometry.validate_bevel_profile(profile)
             geometry.validate_existing_path_mode(path.data,settings.sweep_path_mode)
             properties.ensure_profile_placement_applied(settings,context,profile)
             geometry.apply_sweep_settings(path,settings,profile)
@@ -3945,8 +3935,12 @@ class CPC_OT_MakeSweepProfileIndependent(Operator):
         copy=None
         new_path_data=None
         old_path_data=path.data
+        old_active=_settings(context).active_profile
+        old_name=path.get("cpc_profile_name")
         try:
             raw=source.get("cpc_recipe_json")
+            # Never make a stale recipe authoritative simply by copying it.
+            authoritative=properties._profile_recipe_was_authoritative(source)
             records=None
             if raw:
                 records=profile_presets.remap_recipe_identities(
@@ -3961,8 +3955,11 @@ class CPC_OT_MakeSweepProfileIndependent(Operator):
             if records is not None:
                 copy["cpc_recipe_json"]=json.dumps(records,sort_keys=True)
                 copy["cpc_recipe_version"]=profile_presets.CURRENT_RECIPE_SCHEMA
-                copy["cpc_recipe_geometry_hash"]=user_profiles.curve_authority_hash(copy)
+                copy.pop("cpc_recipe_geometry_hash",None)
             library.ensure_profile_collection(context.scene).objects.link(copy)
+            context.view_layer.update()
+            if records is not None and authoritative:
+                copy["cpc_recipe_geometry_hash"]=user_profiles.curve_authority_hash(copy)
             new_path_data=old_path_data.copy()
             new_path_data.bevel_object=copy
             path.data=new_path_data
@@ -3970,6 +3967,9 @@ class CPC_OT_MakeSweepProfileIndependent(Operator):
             _settings(context).active_profile=copy
         except Exception as exc:
             if path.data!=old_path_data: path.data=old_path_data
+            if old_name is None: path.pop("cpc_profile_name",None)
+            else: path["cpc_profile_name"]=old_name
+            if _settings(context).active_profile!=old_active: _settings(context).active_profile=old_active
             if new_path_data is not None and new_path_data.users==0: bpy.data.curves.remove(new_path_data)
             if copy is not None: _remove_part_object(copy)
             self.report({'ERROR'},f"Could not isolate profile: {exc}")

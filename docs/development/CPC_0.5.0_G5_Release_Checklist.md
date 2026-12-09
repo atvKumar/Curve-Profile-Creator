@@ -40,3 +40,8 @@ Manifest remains version 0.5.0, min Blender 5.2. Build a Blender extension ZIP u
 Blender's extension build command, validate the package, install cleanly on both versions,
 then tag/publish only after test results are recorded. GitHub source archives are development
 packages, not proof of validation or publication. No release tag or store upload yet.
+
+## Recorded checks
+- Pure path kernel and test files matched the committed Git blob hashes when run locally.
+- Five unit tests passed. Exhaustive enumeration of 32,768 simple undirected graphs on six vertices passed exact edge coverage and deterministic traversal.
+- Added `tests/g5_blender_integration.py` for a disposable empty Blender scene with CPC enabled. It exercises mesh extraction, closure, linked data isolation, settings, independent profiles, reverse direction, planar rejection and selected-only conversion. This script has not been executed in Blender yet.

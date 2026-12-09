@@ -874,6 +874,7 @@ def create_sweep_path(
     twist_mode='MINIMUM', fill_caps=False, path_mode='AUTO',
     planar_tolerance=1.0e-5, cyclic_flags=None,
 ):
+    validate_bevel_profile(profile_obj)
     # The legacy API accepts a repeated terminal coordinate; new edge
     # extraction provides explicit topology flags to distinguish coincident ends.
     paths=[list(path) for path in world_paths]
@@ -937,13 +938,18 @@ def validate_existing_path_mode(curve,mode,tolerance=1e-5):
                 raise ValueError("2D would flatten this curve's local Z geometry; choose Auto or 3D")
 
 
+def validate_bevel_profile(profile):
+    if not profile or profile.type!='CURVE' or not profile.get("cpc_profile") or not profile.data.splines:
+        raise ValueError("Choose a usable committed CPC profile")
+    if profile.data.bevel_object is not None:
+        raise ValueError("Profile cannot itself be a beveled path")
+
+
 def apply_sweep_settings(path,settings,profile):
     """Stage data edits and isolate linked paths; keep the object and modifiers."""
-    if not is_sweep_target(path) or not profile or profile==path or not profile.get("cpc_profile"):
+    if not is_sweep_target(path) or path==profile:
         raise ValueError("Select an ordinary path and a committed CPC profile")
-    if profile.data.bevel_object is not None or profile.data.bevel_mode=='OBJECT':
-        # A profile with its own bevel object cannot safely be a cross section.
-        if profile.data.bevel_object is not None: raise ValueError("Profile cannot itself be a beveled path")
+    validate_bevel_profile(profile)
     validate_existing_path_mode(path.data,settings.sweep_path_mode)
     old=path.data
     data=old.copy()
