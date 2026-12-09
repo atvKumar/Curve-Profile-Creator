@@ -301,6 +301,25 @@ def set_profile_placement_state(settings, context, profile=None, state=None, **c
     return target
 
 
+def _profile_placement_get(key):
+    """Read the actual profile's persisted transform; no selection-side writes."""
+    def get(profile):
+        return float(profile_transforms.profile_placement_state(profile)[key])
+    return get
+
+
+def _profile_placement_set(key):
+    """Route the UI value to its explicit profile owner, never a stale pointer."""
+    def set_value(profile, value):
+        context = bpy.context
+        scene = getattr(context, "scene", None)
+        settings = getattr(scene, "cpc_settings", None)
+        if settings is None or not _profile_poll(None, profile):
+            return
+        set_profile_placement_state(settings, context, profile, **{key: float(value)})
+    return set_value
+
+
 def ensure_profile_placement_applied(settings, context, profile=None):
     """Rebuild visible geometry from neutral data and the stored CPC placement.
 
@@ -1323,6 +1342,18 @@ def register():
         bpy.utils.register_class(cls)
     bpy.types.Scene.cpc_settings = PointerProperty(type=CPC_PG_Settings)
 
+    # Object-owned proxy properties use the same canonical placement state.
+    # Drawing a different sweep automatically displays its profile's values.
+    for attr, key, kwargs in (
+        ("cpc_placement_offset_x", "offset_x", dict(name="Offset X", unit='LENGTH')),
+        ("cpc_placement_offset_y", "offset_y", dict(name="Offset Y", unit='LENGTH')),
+        ("cpc_placement_scale", "uniform_scale", dict(name="Uniform Scale", min=0.001, soft_max=10.0, precision=3)),
+        ("cpc_placement_rotation", "rotation", dict(name="Rotation", unit='ROTATION')),
+    ):
+        setattr(bpy.types.Object, attr, FloatProperty(
+            get=_profile_placement_get(key), set=_profile_placement_set(key), **kwargs
+        ))
+
     bpy.types.Object.cpc_param_width = FloatProperty(
         name="Width",
         description="Live width/projection of this parametric component",
@@ -1511,6 +1542,10 @@ def unregister():
         bpy.app.handlers.load_post.remove(_initialise_loaded_cpc_state)
 
     for attr in (
+        "cpc_placement_offset_x",
+        "cpc_placement_offset_y",
+        "cpc_placement_scale",
+        "cpc_placement_rotation",
         "cpc_part_rotation",
         "cpc_arch_equal_steps",
         "cpc_arch_shape_mode",

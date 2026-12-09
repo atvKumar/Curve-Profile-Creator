@@ -69,7 +69,13 @@ assert a.data!=shared and b.data==shared and b.data.bevel_object is None
 select(b)
 assert 'FINISHED' in bpy.ops.cpc.apply_profile_to_curve()
 assert a.data.bevel_object==b.data.bevel_object==profile
+# Non-node modifiers must never be probed for IDProperties.
+unrelated=b.modifiers.new("G5 Unrelated Array", 'ARRAY')
+assert not g.is_cpc_smooth_by_angle(unrelated)
 assert 'FINISHED' in bpy.ops.cpc.read_sweep_settings()
+assert not s.smooth_by_angle
+assert b.modifiers.get(unrelated.name)==unrelated
+b.modifiers.remove(unrelated)
 s.path_resolution=13
 assert a.data.resolution_u==8 and b.data.resolution_u==8
 assert 'FINISHED' in bpy.ops.cpc.apply_sweep_settings()
@@ -85,6 +91,40 @@ old=tuple(profile.data.splines[0].bezier_points[-1].co)
 p.set_profile_placement_state(s,ctx,ind,uniform_scale=2.)
 assert tuple(profile.data.splines[0].bezier_points[-1].co)==old
 assert abs(ind.data.splines[0].bezier_points[-1].co.x-old[0]*2)<1e-6
+
+# Selecting a shared sweep after independence must target its actual profile.
+# The creation pointer stays independent, while the UI proxies belong to the
+# selected sweep profile and display its own stored placement.
+select(a)
+assert s.active_profile==ind and g.sweep_profile(ctx.object)==profile
+assert abs(profile.cpc_placement_scale-1.)<1e-6
+assert abs(ind.cpc_placement_scale-2.)<1e-6
+ind_before=p._snapshot_curve_geometry(ind.data)
+target=g.sweep_profile(ctx.object)
+target.cpc_placement_scale=1.5
+target.cpc_placement_rotation=math.radians(30)
+target.cpc_placement_offset_x=.02
+target.cpc_placement_offset_y=.01
+assert abs(profile.cpc_placement_scale-1.5)<1e-6
+assert abs(profile.cpc_placement_rotation-math.radians(30))<1e-6
+assert abs(profile.cpc_placement_offset_x-.02)<1e-6
+assert abs(profile.cpc_placement_offset_y-.01)<1e-6
+assert 'FINISHED' in bpy.ops.cpc.flip_active_profile_x(selected_sweep=True)
+assert 'FINISHED' in bpy.ops.cpc.flip_active_profile_y(selected_sweep=True)
+assert 'FINISHED' in bpy.ops.cpc.rotate_active_profile_90(selected_sweep=True)
+state=p.profile_transforms.profile_placement_state(profile)
+assert state["flip_x"] and state["flip_y"]
+assert abs(state["rotation"]-math.radians(120))<1e-6
+assert a.data.bevel_object==sweep.data.bevel_object==profile
+assert p._snapshot_curve_geometry(ind.data)==ind_before
+assert s.active_profile==ind
+select(b)
+assert abs(g.sweep_profile(ctx.object).cpc_placement_scale-2.)<1e-6
+assert abs(g.sweep_profile(ctx.object).cpc_placement_rotation)<1e-6
+shared_before=p._snapshot_curve_geometry(profile.data)
+g.sweep_profile(ctx.object).cpc_placement_scale=3.
+assert p._snapshot_curve_geometry(profile.data)==shared_before
+assert abs(ind.cpc_placement_scale-3.)<1e-6
 
 # Native direction reversal preserves unrelated curve data.
 select(b,(a,))

@@ -53,16 +53,23 @@ def set_sweep_caps(curve, enabled):
         return getattr(curve, "fill_mode", None)
 
 
+def is_cpc_smooth_by_angle(mod):
+    """Identify a CPC-owned smoothing node modifier without probing other types."""
+    if getattr(mod, "type", None) != 'NODES':
+        return False
+    try:
+        return bool(mod.get("cpc_smooth_by_angle", False))
+    except (TypeError, AttributeError):
+        return False
+
+
 def remove_cpc_smooth_by_angle(obj):
     """Remove only Smooth by Angle modifiers that CPC previously created."""
     if not obj:
         return 0
     removed = 0
     for mod in list(obj.modifiers):
-        try:
-            owned = bool(mod.get("cpc_smooth_by_angle"))
-        except Exception:
-            owned = False
+        owned = is_cpc_smooth_by_angle(mod)
         if owned:
             obj.modifiers.remove(mod)
             removed += 1
@@ -99,10 +106,7 @@ def update_cpc_smooth_angle(obj, angle):
     if not obj:
         return False
     for mod in obj.modifiers:
-        try:
-            owned = bool(mod.get("cpc_smooth_by_angle"))
-        except Exception:
-            owned = False
+        owned = is_cpc_smooth_by_angle(mod)
         if not owned:
             continue
         changed = _set_nodes_modifier_input(mod, "Angle", float(angle))
@@ -256,12 +260,9 @@ def ensure_smooth_by_angle(context, obj, angle, enabled=True):
     # Avoid stacking CPC-owned copies when Apply Profile is used repeatedly.
     existing = None
     for mod in obj.modifiers:
-        try:
-            if mod.get("cpc_smooth_by_angle"):
-                existing = mod
-                break
-        except Exception:
-            pass
+        if is_cpc_smooth_by_angle(mod):
+            existing = mod
+            break
     if existing is not None:
         update_cpc_smooth_angle(obj, angle)
         return True, existing.name

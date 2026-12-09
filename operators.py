@@ -3898,7 +3898,7 @@ class CPC_OT_ReadSweepSettings(Operator):
         s.path_resolution=obj.data.resolution_u
         s.twist_mode=obj.data.twist_mode
         s.fill_caps=obj.data.use_fill_caps
-        s.smooth_by_angle=any(bool(mod.get("cpc_smooth_by_angle")) for mod in obj.modifiers)
+        s.smooth_by_angle=any(geometry.is_cpc_smooth_by_angle(mod) for mod in obj.modifiers)
         s.smooth_angle=float(obj.get("cpc_smooth_angle",math.radians(30)))
         return {'FINISHED'}
 
@@ -4589,8 +4589,16 @@ class CPC_OT_FlipActiveProfileX(Operator):
     bl_description = "Mirror the active committed profile across its local X axis; existing sweeps update live"
     bl_options = {'REGISTER', 'UNDO'}
 
+    selected_sweep: BoolProperty(
+        name="Selected Sweep",
+        description="Transform the selected sweep's profile instead of the creation profile",
+        default=False,
+        options={'HIDDEN', 'SKIP_SAVE'},
+    )
+
     def execute(self, context):
-        profile = _settings(context).active_profile
+        profile = (geometry.sweep_profile(context.object) if self.selected_sweep
+                   else _settings(context).active_profile)
         if not profile or profile.type != 'CURVE':
             self.report({'ERROR'}, "Choose an active profile first")
             return {'CANCELLED'}
@@ -4608,8 +4616,16 @@ class CPC_OT_FlipActiveProfileY(Operator):
     bl_description = "Mirror the active committed profile across its local Y axis; existing sweeps update live"
     bl_options = {'REGISTER', 'UNDO'}
 
+    selected_sweep: BoolProperty(
+        name="Selected Sweep",
+        description="Transform the selected sweep's profile instead of the creation profile",
+        default=False,
+        options={'HIDDEN', 'SKIP_SAVE'},
+    )
+
     def execute(self, context):
-        profile = _settings(context).active_profile
+        profile = (geometry.sweep_profile(context.object) if self.selected_sweep
+                   else _settings(context).active_profile)
         if not profile or profile.type != 'CURVE':
             self.report({'ERROR'}, "Choose an active profile first")
             return {'CANCELLED'}
@@ -4627,8 +4643,16 @@ class CPC_OT_RotateActiveProfile90(Operator):
     bl_description = "Rotate the active committed profile 90 degrees around its local origin"
     bl_options = {'REGISTER', 'UNDO'}
 
+    selected_sweep: BoolProperty(
+        name="Selected Sweep",
+        description="Transform the selected sweep's profile instead of the creation profile",
+        default=False,
+        options={'HIDDEN', 'SKIP_SAVE'},
+    )
+
     def execute(self, context):
-        profile = _settings(context).active_profile
+        profile = (geometry.sweep_profile(context.object) if self.selected_sweep
+                   else _settings(context).active_profile)
         if not profile or profile.type != 'CURVE':
             self.report({'ERROR'}, "Choose an active profile first")
             return {'CANCELLED'}
