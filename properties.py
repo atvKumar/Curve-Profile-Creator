@@ -1205,10 +1205,10 @@ class CPC_PG_Settings(PropertyGroup):
 
     sweep_path_mode: EnumProperty(
         name="Path Mode",
-        description="Auto creates horizontal coplanar selections as stable 2D paths; force 2D or 3D when required",
+        description="Auto uses 2D for horizontal coplanar edge selections; explicit 2D rejects nonplanar paths",
         items=(
             ('AUTO', "Auto Planar", "Use 2D for horizontal coplanar selected edges, otherwise 3D"),
-            ('2D', "2D", "Force the generated path into its XY plane while preserving average Z elevation"),
+            ('2D', "2D", "Use a planar path; reject nonplanar input rather than flatten it"),
             ('3D', "3D", "Always create a 3D path and use Blender twist calculation"),
         ),
         default='AUTO',
@@ -1288,7 +1288,7 @@ class CPC_PG_Settings(PropertyGroup):
         name="Smooth by Angle",
         description="Add Blender's bundled Smooth by Angle Geometry Nodes modifier to newly generated/applied sweeps",
         default=True,
-        update=_update_smooth_enabled,
+        # Creation setting; Apply Path Settings explicitly updates a sweep.
     )
 
     smooth_angle: FloatProperty(
@@ -1298,14 +1298,14 @@ class CPC_PG_Settings(PropertyGroup):
         min=0.0,
         max=math.pi,
         unit='ROTATION',
-        update=_update_smooth_angle,
+        # Creation setting; Apply Path Settings explicitly updates a sweep.
     )
 
     fill_caps: BoolProperty(
         name="Fill Caps",
         description="Control CPC sweep end caps; 2D paths also use None/Both fill consistently",
         default=False,
-        update=_update_fill_caps,
+        # Creation setting; Apply Path Settings explicitly updates a sweep.
     )
 
     hide_builder_parts: BoolProperty(

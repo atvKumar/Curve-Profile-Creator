@@ -3793,22 +3793,22 @@ class CPC_OT_SweepSelectedEdges(Operator):
         properties.ensure_profile_placement_applied(settings, context, profile)
 
         source = context.object
-        paths = geometry.selected_edge_paths_world(source)
+        paths,cyclic_flags = geometry.selected_edge_paths_world(source,include_cyclic=True)
         if not paths:
             self.report({'ERROR'}, "Select one or more mesh edges in Edit Mode")
             return {'CANCELLED'}
 
         coll = library.ensure_sweep_collection(context.scene)
-        sweep = geometry.create_sweep_path(
-            name=f"CPC_Sweep_{source.name}",
-            world_paths=paths,
-            profile_obj=profile,
-            collection=coll,
-            resolution=settings.path_resolution,
-            twist_mode=settings.twist_mode,
-            fill_caps=settings.fill_caps,
-            path_mode=settings.sweep_path_mode,
-        )
+        try:
+            sweep = geometry.create_sweep_path(
+                name=f"CPC_Sweep_{source.name}",world_paths=paths,profile_obj=profile,
+                collection=coll,resolution=settings.path_resolution,
+                twist_mode=settings.twist_mode,fill_caps=settings.fill_caps,
+                path_mode=settings.sweep_path_mode,cyclic_flags=cyclic_flags,
+            )
+        except Exception as exc:
+            self.report({'ERROR'},str(exc))
+            return {'CANCELLED'}
 
         bpy.ops.object.mode_set(mode='OBJECT')
         for obj in context.selected_objects:
@@ -3828,56 +3828,193 @@ class CPC_OT_SweepSelectedEdges(Operator):
         return {'FINISHED'}
 
 
+def _finish_sweep_settings(op,context,path,settings):
+    try:
+        ok,message=geometry.ensure_smooth_by_angle(context,path,settings.smooth_angle,enabled=settings.smooth_by_angle)
+    except Exception as exc:
+        ok,message=False,str(exc)
+    path["cpc_smooth_by_angle_enabled"]=bool(settings.smooth_by_angle and ok)
+    path["cpc_smooth_angle"]=float(settings.smooth_angle)
+    if settings.smooth_by_angle and not ok:
+        op.report({'WARNING'},f"Sweep updated, but smoothing unavailable: {message}")
+    context.view_layer.update()
+    viewport_overlay.tag_redraw_all(context)
+
+
 class CPC_OT_ApplyProfileToCurve(Operator):
-    bl_idname = "cpc.apply_profile_to_curve"
-    bl_label = "Apply Profile to Curve"
-    bl_description = "Use the active profile as the bevel object of the selected curve"
-    bl_options = {'REGISTER', 'UNDO'}
+    bl_idname="cpc.apply_profile_to_curve"
+    bl_label="Apply Profile to Curve"
+    bl_description="Use active CPC profile and current path settings on the selected curve only"
+    bl_options={'REGISTER','UNDO'}
 
     @classmethod
-    def poll(cls, context):
-        return context.object is not None and context.object.type == 'CURVE'
+    def poll(cls,context):
+        return geometry.is_sweep_target(context.object)
 
-    def execute(self, context):
-        settings = _settings(context)
-        profile = settings.active_profile
-        path = context.object
-        if not profile or profile.type != 'CURVE':
-            self.report({'ERROR'}, "Choose an active profile first")
+    def execute(self,context):
+        settings=_settings(context)
+        profile=settings.active_profile
+        path=context.object
+        if not profile or not profile.get("cpc_profile") or path==profile:
+            self.report({'ERROR'},"Choose a committed CPC profile and a separate path")
             return {'CANCELLED'}
-        if path == profile:
-            self.report({'ERROR'}, "Select a path curve, not the profile itself")
+        try:
+            geometry.validate_existing_path_mode(path.data,settings.sweep_path_mode)
+            properties.ensure_profile_placement_applied(settings,context,profile)
+            geometry.apply_sweep_settings(path,settings,profile)
+        except Exception as exc:
+            self.report({'ERROR'},str(exc))
             return {'CANCELLED'}
+        _finish_sweep_settings(self,context,path,settings)
+        self.report({'INFO'},f"Applied '{profile.name}' to '{path.name}'")
+        return {'FINISHED'}
 
-        # Applying a profile after its CPC transform must be identical to
-        # applying first and then editing the same semantic placement state.
-        properties.ensure_profile_placement_applied(settings, context, profile)
 
-        data = path.data
-        # AUTO respects an existing curve's 2D/3D choice. Explicit modes are
-        # available when the user wants to override it.
-        if settings.sweep_path_mode == '2D':
-            data.dimensions = '2D'
-        elif settings.sweep_path_mode == '3D':
-            data.dimensions = '3D'
-        data.bevel_mode = 'OBJECT'
-        data.bevel_object = profile
-        geometry.set_sweep_caps(data, settings.fill_caps)
-        if data.dimensions == '3D':
-            data.twist_mode = settings.twist_mode
-        data.update_tag()
+class CPC_OT_ApplySweepSettings(Operator):
+    bl_idname="cpc.apply_sweep_settings"
+    bl_label="Apply Path Settings"
+    bl_description="Apply current path settings to the selected sweep without changing its profile"
+    bl_options={'REGISTER','UNDO'}
+
+    @classmethod
+    def poll(cls,context):
+        return bool(geometry.sweep_profile(context.object))
+
+    def execute(self,context):
+        path=context.object
+        settings=_settings(context)
+        try: geometry.apply_sweep_settings(path,settings,geometry.sweep_profile(path))
+        except Exception as exc:
+            self.report({'ERROR'},str(exc))
+            return {'CANCELLED'}
+        _finish_sweep_settings(self,context,path,settings)
+        return {'FINISHED'}
+
+
+class CPC_OT_ReadSweepSettings(Operator):
+    bl_idname="cpc.read_sweep_settings"
+    bl_label="Read Selected Path Settings"
+    bl_description="Copy selected sweep settings to the editable creation controls"
+    bl_options={'REGISTER','UNDO'}
+
+    @classmethod
+    def poll(cls,context):
+        return bool(geometry.sweep_profile(context.object))
+
+    def execute(self,context):
+        obj=context.object
+        s=_settings(context)
+        s.sweep_path_mode=obj.data.dimensions
+        s.path_resolution=obj.data.resolution_u
+        s.twist_mode=obj.data.twist_mode
+        s.fill_caps=obj.data.use_fill_caps
+        s.smooth_by_angle=any(bool(mod.get("cpc_smooth_by_angle")) for mod in obj.modifiers)
+        s.smooth_angle=float(obj.get("cpc_smooth_angle",math.radians(30)))
+        return {'FINISHED'}
+
+
+class CPC_OT_UseSweepProfile(Operator):
+    bl_idname="cpc.use_sweep_profile"
+    bl_label="Use Sweep Profile"
+    bl_description="Set the selected sweep's bevel profile as the active CPC profile"
+    bl_options={'REGISTER','UNDO'}
+
+    @classmethod
+    def poll(cls,context):
+        return bool(geometry.sweep_profile(context.object))
+
+    def execute(self,context):
+        _settings(context).active_profile=geometry.sweep_profile(context.object)
+        return {'FINISHED'}
+
+
+class CPC_OT_MakeSweepProfileIndependent(Operator):
+    bl_idname="cpc.make_sweep_profile_independent"
+    bl_label="Make Profile Independent"
+    bl_description="Copy the selected sweep's profile and recipe, without affecting other sweeps or overwriting the library source"
+    bl_options={'REGISTER','UNDO'}
+
+    @classmethod
+    def poll(cls,context):
+        return bool(geometry.sweep_profile(context.object) and not str(getattr(_settings(context),"editing_profile_id","") or ""))
+
+    def execute(self,context):
+        path=context.object
+        source=geometry.sweep_profile(path)
+        if not source: return {'CANCELLED'}
+        copy=None
+        new_path_data=None
+        old_path_data=path.data
+        try:
+            raw=source.get("cpc_recipe_json")
+            records=None
+            if raw:
+                records=profile_presets.remap_recipe_identities(
+                    profile_presets.migrate_recipe_records(json.loads(raw),int(source.get("cpc_recipe_version",0))))
+            copy=source.copy()
+            copy.data=source.data.copy()
+            copy.name=f"{source.name}_Independent"
+            copy["cpc_profile_id"]=f"profile-{uuid.uuid4()}"
+            # A detached library source must never offer overwrite of the original.
+            for key in ("cpc_user_preset_id","cpc_user_preset_type","cpc_library_metadata_json"):
+                copy.pop(key,None)
+            if records is not None:
+                copy["cpc_recipe_json"]=json.dumps(records,sort_keys=True)
+                copy["cpc_recipe_version"]=profile_presets.CURRENT_RECIPE_SCHEMA
+                copy["cpc_recipe_geometry_hash"]=user_profiles.curve_authority_hash(copy)
+            library.ensure_profile_collection(context.scene).objects.link(copy)
+            new_path_data=old_path_data.copy()
+            new_path_data.bevel_object=copy
+            path.data=new_path_data
+            path["cpc_profile_name"]=copy.name
+            _settings(context).active_profile=copy
+        except Exception as exc:
+            if path.data!=old_path_data: path.data=old_path_data
+            if new_path_data is not None and new_path_data.users==0: bpy.data.curves.remove(new_path_data)
+            if copy is not None: _remove_part_object(copy)
+            self.report({'ERROR'},f"Could not isolate profile: {exc}")
+            return {'CANCELLED'}
+        if old_path_data.users==0: bpy.data.curves.remove(old_path_data)
+        _refresh_profile_dependents(context,copy)
+        self.report({'INFO'},f"Created independent profile '{copy.name}'")
+        return {'FINISHED'}
+
+
+class CPC_OT_ReverseSweepPath(Operator):
+    bl_idname="cpc.reverse_sweep_path"
+    bl_label="Reverse Path"
+    bl_description="Reverse all splines of the selected sweep using Blender's native curve direction operation"
+    bl_options={'REGISTER','UNDO'}
+
+    @classmethod
+    def poll(cls,context):
+        return bool(geometry.sweep_profile(context.object))
+
+    def execute(self,context):
+        path=context.object
+        selected=list(context.selected_objects)
+        old=path.data
+        staged=old.copy()
+        try:
+            path.data=staged
+            for obj in selected:
+                if obj!=path: obj.select_set(False)
+            path.select_set(True)
+            bpy.ops.object.mode_set(mode='EDIT')
+            bpy.ops.curve.select_all(action='SELECT')
+            result=bpy.ops.curve.switch_direction()
+            if 'FINISHED' not in result: raise ValueError("Native curve reversal cancelled")
+            bpy.ops.object.mode_set(mode='OBJECT')
+        except Exception as exc:
+            if path.mode=='EDIT': bpy.ops.object.mode_set(mode='OBJECT')
+            path.data=old
+            if staged.users==0: bpy.data.curves.remove(staged)
+            self.report({'ERROR'},f"Could not reverse path: {exc}")
+            return {'CANCELLED'}
+        finally:
+            for obj in selected: obj.select_set(True)
+        if old.users==0: bpy.data.curves.remove(old)
         path.update_tag()
-        context.view_layer.update()
-
-        smooth_ok, smooth_message = geometry.ensure_smooth_by_angle(
-            context, path, settings.smooth_angle, enabled=settings.smooth_by_angle
-        )
-        path["cpc_smooth_by_angle_enabled"] = bool(settings.smooth_by_angle and smooth_ok)
-        path["cpc_smooth_angle"] = float(settings.smooth_angle)
-        if settings.smooth_by_angle and not smooth_ok:
-            self.report({'WARNING'}, f"Profile applied, but Smooth by Angle was not added: {smooth_message}")
-
-        self.report({'INFO'}, f"Applied '{profile.name}' to '{path.name}' ({data.dimensions})")
         return {'FINISHED'}
 
 
@@ -4536,11 +4673,18 @@ class CPC_OT_ConvertSweepToMesh(Operator):
 
     @classmethod
     def poll(cls, context):
-        return context.object is not None and context.object.type == 'CURVE'
+        return bool(geometry.sweep_profile(context.object))
 
     def execute(self, context):
-        bpy.ops.object.convert(target='MESH')
-        return {'FINISHED'}
+        path=context.object
+        # Blender convert operates on all selected objects. Isolate this sweep.
+        others=[obj for obj in context.selected_objects if obj!=path]
+        for obj in others: obj.select_set(False)
+        try:
+            result=bpy.ops.object.convert(target='MESH')
+            return result
+        finally:
+            for obj in others: obj.select_set(True)
 
 
 _KEYMAPS = []
@@ -4598,6 +4742,11 @@ _CLASSES = (
     CPC_OT_RefreshUserProfiles,
     CPC_OT_SweepSelectedEdges,
     CPC_OT_ApplyProfileToCurve,
+    CPC_OT_ApplySweepSettings,
+    CPC_OT_ReadSweepSettings,
+    CPC_OT_UseSweepProfile,
+    CPC_OT_MakeSweepProfileIndependent,
+    CPC_OT_ReverseSweepPath,
     CPC_OT_ComponentResize,
     CPC_OT_ComponentRotate,
     CPC_OT_ProfileResize,

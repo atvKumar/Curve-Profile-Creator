@@ -2,6 +2,7 @@ import os
 import bpy
 import bmesh
 from mathutils import Matrix, Vector
+from . import sweep_paths
 
 
 def set_curve_fill_both(curve):
@@ -821,88 +822,23 @@ def create_profile_curve_bezier(name, chains, anchor_world, collection):
     return obj
 
 
-def selected_edge_paths_world(mesh_obj):
-    """Extract ordered world-space paths from selected edit-mode mesh edges.
-
-    Branches are split into maximal non-branching chains. Closed loops become
-    cyclic paths with the first point repeated at the end.
-    """
+def selected_edge_paths_world(mesh_obj, *, include_cyclic=False):
+    """Extract deterministic paths; preserve closure from topology, not proximity."""
     if not mesh_obj or mesh_obj.type != 'MESH' or mesh_obj.mode != 'EDIT':
-        return []
-
-    bm = bmesh.from_edit_mesh(mesh_obj.data)
+        return ([],[]) if include_cyclic else []
+    bm=bmesh.from_edit_mesh(mesh_obj.data)
+    bm.verts.index_update()
     bm.verts.ensure_lookup_table()
-    bm.edges.ensure_lookup_table()
-    selected = [e for e in bm.edges if e.select and not e.hide]
-    if not selected:
-        return []
-
-    selected_set = set(selected)
-    adjacency = {}
-    for edge in selected:
-        for vert in edge.verts:
-            adjacency.setdefault(vert, []).append(edge)
-
-    unvisited = set(selected)
-    paths = []
-
-    def other_vert(edge, vert):
-        return edge.verts[1] if edge.verts[0] == vert else edge.verts[0]
-
-    def walk(start_vert, start_edge):
-        verts = [start_vert]
-        current_vert = start_vert
-        current_edge = start_edge
-        while current_edge in unvisited:
-            unvisited.remove(current_edge)
-            next_vert = other_vert(current_edge, current_vert)
-            verts.append(next_vert)
-            candidates = [e for e in adjacency.get(next_vert, []) if e in unvisited]
-            if len(adjacency.get(next_vert, [])) != 2 or not candidates:
-                break
-            current_vert = next_vert
-            current_edge = candidates[0]
-        return verts
-
-    # Start at endpoints and branch vertices first.
-    for vert, edges in list(adjacency.items()):
-        if len(edges) == 2:
-            continue
-        for edge in edges:
-            if edge in unvisited:
-                paths.append(walk(vert, edge))
-
-    # Any remaining edges belong to closed loops.
-    while unvisited:
-        start_edge = next(iter(unvisited))
-        start_vert = start_edge.verts[0]
-        verts = [start_vert]
-        current_vert = start_vert
-        current_edge = start_edge
-        while current_edge in unvisited:
-            unvisited.remove(current_edge)
-            next_vert = other_vert(current_edge, current_vert)
-            verts.append(next_vert)
-            candidates = [e for e in adjacency.get(next_vert, []) if e in unvisited]
-            if not candidates:
-                break
-            current_vert = next_vert
-            current_edge = candidates[0]
-        if verts[-1] != verts[0]:
-            # For a valid degree-2 loop the final vertex should be the start.
-            # Add it when the final vertex is topologically connected back.
-            if any(other_vert(e, verts[-1]) == verts[0] for e in adjacency.get(verts[-1], [])):
-                verts.append(verts[0])
-        paths.append(verts)
-
-    mw = mesh_obj.matrix_world
-    world_paths = []
-    for verts in paths:
-        coords = [mw @ v.co for v in verts]
-        coords = _dedupe_adjacent(coords)
-        if len(coords) >= 2:
-            world_paths.append(coords)
-    return world_paths
+    edges=[tuple(v.index for v in e.verts) for e in bm.edges if e.select and not e.hide]
+    paths=[];flags=[]
+    for indices,closed in sweep_paths.edge_chains(edges):
+        coords=[mesh_obj.matrix_world @ bm.verts[i].co for i in indices]
+        paths.append(coords)
+        flags.append(closed)
+    if include_cyclic:
+        return paths,flags
+    # Legacy caller contract: repeated first point on closed paths.
+    return [path+[path[0]] if closed else path for path,closed in zip(paths,flags)]
 
 
 def _horizontal_planar_z(world_paths, tolerance=1.0e-5):
@@ -934,60 +870,99 @@ def _add_vector_bezier_spline(curve, coords, cyclic=False):
 
 
 def create_sweep_path(
-    name,
-    world_paths,
-    profile_obj,
-    collection,
-    resolution=4,
-    twist_mode='MINIMUM',
-    fill_caps=False,
-    path_mode='AUTO',
-    planar_tolerance=1.0e-5,
+    name, world_paths, profile_obj, collection, resolution=4,
+    twist_mode='MINIMUM', fill_caps=False, path_mode='AUTO',
+    planar_tolerance=1.0e-5, cyclic_flags=None,
 ):
-    curve = bpy.data.curves.new(name=f"{name}_Curve", type='CURVE')
-    curve.resolution_u = resolution
-    curve.render_resolution_u = max(resolution, 8)
-    curve.bevel_mode = 'OBJECT'
-    curve.bevel_object = profile_obj
+    # The legacy API accepts a repeated terminal coordinate; new edge
+    # extraction provides explicit topology flags to distinguish coincident ends.
+    paths=[list(path) for path in world_paths]
+    if cyclic_flags is None:
+        cyclic_flags=[len(p)>=3 and (p[0]-p[-1]).length<1e-7 for p in paths]
+        paths=[p[:-1] if flag else p for p,flag in zip(paths,cyclic_flags)]
+    flags=list(cyclic_flags)
+    mode,origin=sweep_paths.validate_paths(paths,flags,path_mode,planar_tolerance)
+    origin=Vector(origin)
+    curve=bpy.data.curves.new(name=f"{name}_Curve",type='CURVE')
+    obj=None
+    try:
+        curve.dimensions=mode
+        curve.resolution_u=resolution
+        curve.render_resolution_u=max(resolution,8)
+        curve.bevel_mode='OBJECT'
+        curve.bevel_object=profile_obj
+        if mode=='3D': curve.twist_mode=twist_mode
+        set_sweep_caps(curve,fill_caps)
+        for path,closed in zip(paths,flags):
+            local=[Vector((co.x-origin.x,co.y-origin.y,0.0 if mode=='2D' else co.z-origin.z)) for co in path]
+            _add_vector_bezier_spline(curve,local,cyclic=closed)
+        obj=bpy.data.objects.new(name,curve)
+        obj.location=origin
+        obj["cpc_sweep"]=True
+        obj["cpc_profile_name"]=profile_obj.name
+        obj["cpc_path_mode"]=mode
+        collection.objects.link(obj)
+        return obj
+    except Exception:
+        if obj is not None: bpy.data.objects.remove(obj,do_unlink=True)
+        if curve.users==0: bpy.data.curves.remove(curve)
+        raise
 
-    detected_z = _horizontal_planar_z(world_paths, planar_tolerance)
-    use_2d = path_mode == '2D' or (path_mode == 'AUTO' and detected_z is not None)
 
-    if use_2d:
-        # 2D curves are constrained to local XY.  Keep the selected ceiling
-        # elevation in the object's Z transform rather than losing it when Z
-        # is clamped, matching the production workflow users were doing by
-        # hand after converting the path to 2D.
-        points = [co for path in world_paths for co in path]
-        plane_z = detected_z if detected_z is not None else (sum(co.z for co in points) / len(points))
-        curve.dimensions = '2D'
-    else:
-        plane_z = 0.0
-        curve.dimensions = '3D'
-        curve.twist_mode = twist_mode
+def is_sweep_target(obj):
+    return bool(obj and obj.type=='CURVE' and not obj.get("cpc_profile")
+                and not obj.get("cpc_part") and not obj.get("cpc_preview")
+                and obj.mode=='OBJECT' and obj.data.splines
+                and not obj.library and not obj.data.library)
 
-    set_sweep_caps(curve, fill_caps)
 
-    for source_coords in world_paths:
-        coords = list(source_coords)
-        cyclic = len(coords) >= 3 and (coords[0] - coords[-1]).length < 1e-7
-        if cyclic:
-            coords = coords[:-1]
-        if len(coords) < 2:
-            continue
+def sweep_profile(obj):
+    if not is_sweep_target(obj): return None
+    profile=getattr(obj.data,"bevel_object",None)
+    return profile if profile and profile.get("cpc_profile") else None
 
-        if use_2d:
-            local_coords = [Vector((co.x, co.y, 0.0)) for co in coords]
-        else:
-            local_coords = [Vector((co.x, co.y, co.z)) for co in coords]
-        _add_vector_bezier_spline(curve, local_coords, cyclic=cyclic)
 
-    obj = bpy.data.objects.new(name, curve)
-    if use_2d:
-        obj.location.z = plane_z
-    obj["cpc_sweep"] = True
-    obj["cpc_profile_name"] = profile_obj.name
-    obj["cpc_path_mode"] = '2D' if use_2d else '3D'
-    collection.objects.link(obj)
-    return obj
+def profile_users(profile):
+    if not profile: return []
+    return [obj for obj in bpy.data.objects if obj.type=='CURVE'
+            and obj!=profile and getattr(obj.data,"bevel_object",None)==profile]
 
+
+def validate_existing_path_mode(curve,mode,tolerance=1e-5):
+    if mode not in {'AUTO','2D','3D'}: raise ValueError("Unknown path mode")
+    if mode=='2D' and curve.dimensions!='2D':
+        for spline in curve.splines:
+            coords=(co for bp in spline.bezier_points for co in (bp.co,bp.handle_left,bp.handle_right)) if spline.type=='BEZIER' else (pt.co for pt in spline.points)
+            if any(abs(co.z)>tolerance for co in coords):
+                raise ValueError("2D would flatten this curve's local Z geometry; choose Auto or 3D")
+
+
+def apply_sweep_settings(path,settings,profile):
+    """Stage data edits and isolate linked paths; keep the object and modifiers."""
+    if not is_sweep_target(path) or not profile or profile==path or not profile.get("cpc_profile"):
+        raise ValueError("Select an ordinary path and a committed CPC profile")
+    if profile.data.bevel_object is not None or profile.data.bevel_mode=='OBJECT':
+        # A profile with its own bevel object cannot safely be a cross section.
+        if profile.data.bevel_object is not None: raise ValueError("Profile cannot itself be a beveled path")
+    validate_existing_path_mode(path.data,settings.sweep_path_mode)
+    old=path.data
+    data=old.copy()
+    try:
+        if settings.sweep_path_mode!='AUTO': data.dimensions=settings.sweep_path_mode
+        data.bevel_mode='OBJECT'
+        data.bevel_object=profile
+        data.resolution_u=settings.path_resolution
+        data.render_resolution_u=max(settings.path_resolution,8)
+        set_sweep_caps(data,settings.fill_caps)
+        if data.dimensions=='3D': data.twist_mode=settings.twist_mode
+        path.data=data
+    except Exception:
+        if data.users==0: bpy.data.curves.remove(data)
+        raise
+    if old.users==0: bpy.data.curves.remove(old)
+    path["cpc_sweep"]=True
+    path["cpc_profile_name"]=profile.name
+    path["cpc_path_mode"]=data.dimensions
+    data.update_tag()
+    path.update_tag()
+    return data

@@ -3,7 +3,7 @@ from bpy.types import Operator, Panel
 from bpy.props import StringProperty
 
 from . import architectural_components, architectural_recipes, compound_geometry, placement_parameters, primitives, user_profiles, viewport_overlay
-from . import EXTENSION_VERSION, component_palette, viewport_semantics
+from . import EXTENSION_VERSION, component_palette, viewport_semantics, geometry
 
 
 def _section_header(box, settings, prop_name, label, icon):
@@ -457,7 +457,7 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text="0.5.0 development • G4.4.1 Universal End Fillets", icon='INFO')
+        row.label(text="0.5.0 development • G5 Native Sweep / Release Candidate", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
         addon = context.preferences.addons.get(__package__)
@@ -813,47 +813,63 @@ class CPC_PT_Main(Panel):
             hint.label(text="Blank: default extension storage")
 
     def _draw_sweep(self, layout, context, settings):
-        box = layout.box()
-        box.label(text="Native Sweep", icon='MOD_SKIN')
-
-        box.prop(settings, "active_profile", text="Profile")
-        row = box.row(align=True)
-        row.operator("cpc.flip_active_profile_x", text="Flip X")
-        row.operator("cpc.flip_active_profile_y", text="Flip Y")
-        row.operator("cpc.rotate_active_profile_90", text="Rotate 90°")
-
-        adjust = box.box()
-        adjust.label(text="Profile Transform", icon='ORIENTATION_LOCAL')
-        row = adjust.row(align=True)
-        row.prop(settings, "profile_adjust_offset_x", text="Offset X")
-        row.prop(settings, "profile_adjust_offset_y", text="Offset Y")
-        adjust.prop(settings, "profile_adjust_scale_x", text="Uniform Scale")
-        adjust.prop(settings, "profile_adjust_rotation", text="Rotation")
-
-        obj = context.object
-        if obj and obj.type == 'MESH' and obj.mode == 'EDIT':
-            box.operator("cpc.sweep_selected_edges", icon='OUTLINER_OB_CURVE')
-        elif obj and obj.type == 'CURVE' and obj != settings.active_profile:
-            box.operator("cpc.apply_profile_to_curve", icon='MOD_CURVE')
-            box.operator("cpc.convert_sweep_to_mesh", icon='OUTLINER_OB_MESH')
+        box=layout.box()
+        box.label(text="Native Sweep",icon='MOD_CURVE')
+        box.prop(settings,"active_profile",text="Profile")
+        profile=settings.active_profile
+        if profile:
+            count=len(geometry.profile_users(profile))
+            box.label(text=f"Shared profile • {count} bevel user(s)",icon='LINKED')
+        obj=context.object
+        current=geometry.sweep_profile(obj)
+        if current:
+            info=box.box()
+            info.label(text=f"Selected Sweep • {obj.name}",icon='CURVE_DATA')
+            info.label(text=f"Profile: {current.name} • {obj.data.dimensions}")
+            if current!=profile:
+                info.operator("cpc.use_sweep_profile",icon='EYEDROPPER')
+            info.operator("cpc.make_sweep_profile_independent",icon='DUPLICATE')
+            info.operator("cpc.reverse_sweep_path",icon='ARROW_LEFTRIGHT')
+        adjust=box.box()
+        adjust.label(text="Active Profile Transform",icon='ORIENTATION_LOCAL')
+        adjust.enabled=bool(profile)
+        if profile:
+            adjust.label(text="Changes affect all users of this profile")
+        row=adjust.row(align=True)
+        row.operator("cpc.flip_active_profile_x",text="Flip X")
+        row.operator("cpc.flip_active_profile_y",text="Flip Y")
+        row.operator("cpc.rotate_active_profile_90",text="Rotate 90°")
+        row=adjust.row(align=True)
+        row.prop(settings,"profile_adjust_offset_x",text="Offset X")
+        row.prop(settings,"profile_adjust_offset_y",text="Offset Y")
+        adjust.prop(settings,"profile_adjust_scale_x",text="Uniform Scale")
+        adjust.prop(settings,"profile_adjust_rotation",text="Rotation")
+        path=box.box()
+        path.label(text="Path Settings")
+        if current:
+            path.operator("cpc.read_sweep_settings",text="Read Selected Settings",icon='IMPORT')
+        path.prop(settings,"sweep_path_mode",text="Mode")
+        path.prop(settings,"fill_caps",text="Fill Caps")
+        if settings.sweep_path_mode!='2D':
+            path.prop(settings,"twist_mode",text="Twist")
+        path.prop(settings,"path_resolution",text="Resolution")
+        row=path.row(align=True)
+        row.prop(settings,"smooth_by_angle",text="Smooth by Angle")
+        sub=row.row(align=True)
+        sub.enabled=settings.smooth_by_angle
+        sub.prop(settings,"smooth_angle",text="")
+        if current:
+            path.operator("cpc.apply_sweep_settings",icon='CHECKMARK')
+        path.label(text="Settings apply on creation or explicit Apply")
+        actions=box.column(align=True)
+        if obj and obj.type=='MESH' and obj.mode=='EDIT':
+            actions.operator("cpc.sweep_selected_edges",icon='OUTLINER_OB_CURVE')
+        elif geometry.is_sweep_target(obj):
+            actions.operator("cpc.apply_profile_to_curve",icon='MOD_CURVE')
+            if current:
+                actions.operator("cpc.convert_sweep_to_mesh",icon='OUTLINER_OB_MESH')
         else:
-            col = box.column()
-            col.enabled = False
-            col.label(text="Select a separate path curve or mesh edges")
-
-        if _disclosure(box, settings, "show_sweep_advanced", "Sweep Settings"):
-            advanced = box.box()
-            row = advanced.row(align=True)
-            row.prop(settings, "sweep_path_mode", text="Path")
-            row.prop(settings, "fill_caps", text="Caps")
-            smooth = advanced.row(align=True)
-            smooth.prop(settings, "smooth_by_angle", text="Smooth")
-            sub = smooth.row(align=True)
-            sub.enabled = settings.smooth_by_angle
-            sub.prop(settings, "smooth_angle", text="Angle")
-            if settings.sweep_path_mode != '2D':
-                advanced.prop(settings, "twist_mode", text="Twist")
-            advanced.prop(settings, "path_resolution", text="Path Resolution")
+            actions.label(text="Select mesh edges or a separate path curve")
 
 
 _CLASSES = (CPC_OT_SelectPaletteComponent, CPC_OT_ManualEditComponent, CPC_PT_Main)

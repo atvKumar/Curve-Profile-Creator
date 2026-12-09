@@ -1,5 +1,15 @@
 # Curve Profile Creator — Changelog
 
+## 0.5.0 — Release candidate (G1–G5)
+
+- Consolidated 13-component catalogue, universal optional end fillets, optical Scotia, generalized steps and linked quirks.
+- Native profile drawing, stable semantic HUD, manual edits, Auto Place and tangent repetition.
+- Recipe schema 13 / preset format 2, legacy readers, library metadata inheritance and confirmed overwrite.
+- Deterministic selected-edge paths with topology-based closure, safe planar validation and local path origin.
+- Explicit path settings, native path reversal, shared/independent profile workflows and selected-only mesh conversion.
+- Release validation is pending on Blender 5.2 and 5.3; no publication or stable tag has been made.
+
+
 ## Curve Profile Creator — 0.4.7
 
 ### Custom Bézier Creation

@@ -1,17 +1,23 @@
-# Curve Profile Creator — 0.4.7
+# Curve Profile Creator — 0.5.0 release candidate
 
 Curve Profile Creator (CPC) is a Blender Extension for constructing, editing, committing, saving, reusing and sweeping architectural profile curves.
 
 CPC is construction-first: semantic primitives and architectural components remain editable where dimensions matter, while native Blender Bézier sections are used where freeform shape matters.
 
-**0.4.7 completes the direct CPC → Blender Bézier → CPC workflow.**
+**0.5.0 release candidate** consolidates the component catalogue and adds the G5 native sweep workflow.
 
-- **Blender:** 5.2 or newer
-- **Persistence baseline:** CPC 0.4.0
-- **Recipe schema:** 11+
-- **Preset format:** `.cpcprofile` v1
+- **Blender:** 5.2 or newer (runtime release validation pending)
+- **Recipe schema:** 13; reads schemas 11–13
+- **Preset format:** `.cpcprofile` v2; reads v1/v2
 - **Transform schema:** 1
-- **Development line:** 0.4.7 builds on the validated 0.4.6 Custom Bézier integration and the 0.4.4 Transform/Connectivity baseline
+
+### Current workflow (0.5.0)
+
+Build from 13 catalogue components, optionally Auto Place, repeat along tangent (Shift+R by default), and edit dimensions via E or Manual Edit Selected. Outer fillets: U/I toggle, F/J length, G/B direction, Q equal; Shift+Q links steps/quirks. Repeated F/J cycles conflicting core dimensions. Commit, save to the library, or sweep.
+
+In Sweep, select the profile and mesh edges (Edit Mode) or a separate curve (Object Mode). Auto uses 2D for horizontal coplanar mesh selections, otherwise 3D; explicit 2D rejects nonplanar input. Source mesh is retained. Branches split into separate paths, cycles retain topological closure. Reverse Path reverses all splines of a CPC sweep. Settings are creation defaults until Apply Path Settings or Apply Profile to Curve; Read Selected Settings copies current settings. Applying to a curve isolates its datablock. Profile transforms affect every bevel user; Make Profile Independent detaches only the selected sweep with a fresh profile/recipe identity and no library overwrite authority. Convert Sweep to Mesh acts on the selected CPC sweep only.
+
+See [G5 release checklist](docs/development/CPC_0.5.0_G5_Release_Checklist.md). The historical 0.4.7 workflow below remains relevant, but catalogue labels and shortcuts have evolved.
 
 ## What 0.4.7 changes
 
