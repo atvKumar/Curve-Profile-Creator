@@ -4,7 +4,7 @@ Curve Profile Creator (CPC) is a Blender Extension for constructing, editing, co
 
 CPC is construction-first: semantic primitives and architectural components remain editable where dimensions matter, while native Blender Bézier sections are used where freeform shape matters.
 
-**0.5.0 release candidate** consolidates the component catalogue and adds the G5 native sweep workflow.
+**0.5.0 G6 release candidate** consolidates the component catalogue, G5 native sweeps and opt-in production profile optimization.
 
 - **Blender:** 5.2 or newer (runtime release validation pending)
 - **Recipe schema:** 13; reads schemas 11–13
@@ -16,6 +16,14 @@ CPC is construction-first: semantic primitives and architectural components rema
 Build from 13 catalogue components, optionally Auto Place, repeat along tangent (Shift+R by default), and edit dimensions via E or Manual Edit Selected. Outer fillets: U/I toggle, F/J length, G/B direction, Q equal; Shift+Q links steps/quirks. Repeated F/J cycles conflicting core dimensions. Commit, save to the library, or sweep.
 
 In Sweep, select the profile and mesh edges (Edit Mode) or a separate curve (Object Mode). Auto uses 2D for horizontal coplanar mesh selections, otherwise 3D; explicit 2D rejects nonplanar input. Source mesh is retained. Branches split into separate paths, cycles retain topological closure. Reverse Path reverses all splines of a CPC sweep. Settings are creation defaults until Apply Path Settings or Apply Profile to Curve; Read Selected Settings copies current settings. Applying to a curve isolates its datablock. Profile transforms affect every bevel user; Make Profile Independent detaches only the selected sweep with a fresh profile/recipe identity and no library overwrite authority. Convert Sweep to Mesh acts on the selected CPC sweep only.
+
+### Cross-section resolution and optimized copies (G6)
+
+In Sweep, Cross-section Resolution controls the selected sweep's actual Bézier profile (or the active creation profile). Preview U and Render U are independent; Render U = 0 follows Preview U. The setting is shared by all users of the profile. Make Profile Independent before changing it for one sweep. Path Resolution is separate.
+
+Optimize Profile creates a separate sampled POLY curve. Select an original committed Bézier profile or its sweep, choose Create Optimized Copy, then set Global Resolution (1–24). Component overrides use 0 to inherit or an explicit segment count; on a wholly straight component the count spans the entire line, otherwise it applies per cubic span. Straight components default to two endpoints. The original recipe, curve, identity and existing bevel links are never changed or reassigned. Select the copy to rebuild it explicitly from its source; existing users of the copy update. Source and settings persist in the .blend; library export of a copy is a static geometry preset, not a linked optimization recipe. The original remains the editable library master.
+
+This is an opt-in approximation. Native generated UVs can change on a new sampled profile; verify on a test sweep before production use. G6 does not rewrite UVs or change native sweep conversion. A sampled or stale-recipe source is not silently reconstructed. Original Commit/Recommit remains unchanged. See [G6 release checklist](docs/development/CPC_0.5.0_G6_Release_Checklist.md).
 
 See [G5 release checklist](docs/development/CPC_0.5.0_G5_Release_Checklist.md). The historical 0.4.7 workflow below remains relevant, but catalogue labels and shortcuts have evolved.
 

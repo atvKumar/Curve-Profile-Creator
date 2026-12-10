@@ -1,6 +1,10 @@
-# Curve Profile Creator — 0.4.7 Development
+# Curve Profile Creator — Development Roadmap
 
 ## Roadmap
+
+### 0.5.0 release candidate — G5 frozen, G6 isolated
+
+Point 07: expose native profile resolution and create opt-in optimized copies, not in-place replacement of the master. G6 is a separate candidate branch; schema 13 and preset v2 remain unchanged. UV/runtime verification is a release gate. JIT, assemblies, measurement and library packaging remain future development.
 
 ### Stable baseline — 0.4.4
 

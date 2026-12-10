@@ -3,7 +3,7 @@ from bpy.types import Operator, Panel
 from bpy.props import StringProperty
 
 from . import architectural_components, architectural_recipes, compound_geometry, placement_parameters, primitives, user_profiles, viewport_overlay
-from . import EXTENSION_VERSION, component_palette, viewport_semantics, geometry
+from . import EXTENSION_VERSION, component_palette, viewport_semantics, geometry, profile_optimizer
 
 
 def _section_header(box, settings, prop_name, label, icon):
@@ -457,7 +457,7 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text="0.5.0 development • G5 Native Sweep / Release Candidate", icon='INFO')
+        row.label(text="0.5.0 • G6 Release Candidate", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
         addon = context.preferences.addons.get(__package__)
@@ -476,6 +476,7 @@ class CPC_PT_Main(Panel):
             self._draw_user_profiles(layout, context, settings)
         else:
             self._draw_sweep(layout, context, settings)
+            self._draw_optimizer(layout, context, settings)
 
     def _draw_construction(self, layout, context, settings):
         box = layout.box()
@@ -848,6 +849,16 @@ class CPC_PT_Main(Panel):
             adjust.prop(target,"cpc_placement_rotation",text="Rotation")
         else:
             adjust.label(text="Choose a profile or select a CPC sweep")
+        resolution=box.box()
+        resolution.label(text="Cross-section Resolution")
+        if target and any(s.type=='BEZIER' for s in target.data.splines):
+            resolution.prop(target,"cpc_cross_section_resolution")
+            resolution.prop(target,"cpc_cross_section_render_resolution")
+            resolution.label(text="Shared by every sweep using this profile")
+        elif target:
+            resolution.label(text="Sampled profile: fixed vertex count")
+        else:
+            resolution.label(text="Select a Bézier profile or sweep")
         path=box.box()
         path.label(text="Path Settings")
         if current:
@@ -874,6 +885,29 @@ class CPC_PT_Main(Panel):
                 actions.operator("cpc.convert_sweep_to_mesh",icon='OUTLINER_OB_MESH')
         else:
             actions.label(text="Select mesh edges or a separate path curve")
+
+    def _draw_optimizer(self,layout,context,settings):
+        box=layout.box()
+        box.label(text="Optimize Profile",icon='MOD_DECIM')
+        target=profile_optimizer.selected_profile(context)
+        if not target:
+            box.label(text="Select a committed profile or CPC sweep")
+            return
+        if target.get("cpc_optimized"):
+            source=target.cpc_optimize_source
+            box.label(text="Copy: "+target.name)
+            box.label(text="Source: "+(source.name if source else "Missing"))
+            box.label(text=f"Vertices: {sum(len(s.points) for s in target.data.splines)}")
+            row=box.row()
+            row.enabled=bool(source)
+            row.operator("cpc.optimize_profile",text="Rebuild Optimized Copy",icon='FILE_REFRESH')
+        elif target.type=='CURVE' and all(s.type=='BEZIER' for s in target.data.splines) and target.data.splines:
+            box.label(text="Source: "+target.name)
+            box.operator("cpc.optimize_profile",text="Create Optimized Copy",icon='DUPLICATE')
+        else:
+            box.label(text="Requires a committed Bézier source")
+        box.label(text="Original geometry and links stay intact")
+        box.label(text="Generated UVs: validate on the copy",icon='INFO')
 
 
 _CLASSES = (CPC_OT_SelectPaletteComponent, CPC_OT_ManualEditComponent, CPC_PT_Main)

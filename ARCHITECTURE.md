@@ -2,6 +2,10 @@
 
 ## Architecture
 
+### G6 production output (0.5.0 candidate)
+
+The optimizer reads the committed Bézier profile and its authoritative recipe for component ownership, samples the actual fused geometry in neutral profile space, and creates a distinct POLY profile. It stores a Blender object reference and versioned optimization settings on the copy only. Rebuild replaces only the copy's curve datablock, retaining its object identity and placement. No source recipe/schema migration, no dependency handler, no implicit reassignment of sweeps. Static preset export does not preserve the source link. Native UV generation remains unchanged and must be tested independently.
+
 ### Product model
 
 CPC is construction-first:

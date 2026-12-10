@@ -1,13 +1,17 @@
 # Curve Profile Creator — Changelog
 
-## 0.5.0 — Release candidate (G1–G5)
+## 0.5.0 — Release candidate (G1–G6)
 
 - Consolidated 13-component catalogue, universal optional end fillets, optical Scotia, generalized steps and linked quirks.
 - Native profile drawing, stable semantic HUD, manual edits, Auto Place and tangent repetition.
 - Recipe schema 13 / preset format 2, legacy readers, library metadata inheritance and confirmed overwrite.
 - Deterministic selected-edge paths with topology-based closure, safe planar validation and local path origin.
 - Explicit path settings, native path reversal, shared/independent profile workflows and selected-only mesh conversion.
-- Release validation is pending on Blender 5.2 and 5.3; no publication or stable tag has been made.
+- G5: safe modifier ownership reads and selected-sweep profile transform targeting, validated by the maintainer in Blender 5.3.
+- G6: native profile Preview/Render U in Sweep; preserve valid recipe authority after intentional resolution changes.
+- Standalone Optimize Profile: adaptive global sampling, fixed component overrides (including straight lines), separate linked production copy and explicit rebuild.
+- Original recipe schema 13, preset format 2, Commit/Recommit and native sweep engine remain unchanged.
+- G6 Blender runtime, generated UV comparison and full release validation are pending; no publication or stable tag has been made.
 
 
 ## Curve Profile Creator — 0.4.7

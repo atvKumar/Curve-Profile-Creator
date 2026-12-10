@@ -2,6 +2,10 @@
 
 ## Design Decisions
 
+### G6 — Output optimization is a separate consumer
+
+Keep original committed profiles, construction recipes, identities and native sweep architecture intact. Optimize only into a separate production profile; use explicit rebuild and reject ambiguous component mapping. Global quality controls sampling, intentional component overrides retain straight subdivisions. Cross-section Preview/Render U is a sanctioned native profile setting and may update only a previously valid authority hash. Generated UV equivalence is not presumed.
+
 ### DD-001 — Construction first
 CPC is primarily a profile construction/adaptation system rather than a catalogue.
 
