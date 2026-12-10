@@ -457,7 +457,7 @@ class CPC_PT_Main(Panel):
         layout = self.layout
         settings = context.scene.cpc_settings
         row = layout.row(align=True)
-        row.label(text="0.5.0 • G6 Release Candidate", icon='INFO')
+        row.label(text=f"Curve Profile Creator {EXTENSION_VERSION}", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
 
         addon = context.preferences.addons.get(__package__)

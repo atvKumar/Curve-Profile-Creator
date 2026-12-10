@@ -1,4 +1,4 @@
-# Curve Profile Creator — 0.4.7
+# Curve Profile Creator — Architecture
 
 ## Architecture
 

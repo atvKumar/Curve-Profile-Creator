@@ -7,7 +7,11 @@ Baseline: frozen, maintainer-validated G5 commit `2c9bf70`. G6 is isolated; no r
 - Pure sampling: 6 tests passed locally (straight default and intentional subdivisions, adaptive quality monotonicity, fixed count/reversal, flatness tolerance and scale invariance, backtracking rejection, invalid/degenerate inputs).
 - Blender integration and UV probe are provided but have not been executed in Blender. Run the G6 smoke in a disposable empty scene with the extension enabled and inspect the printed UV GATE report.
 
-## Required before release
+## Maintainer validation — 10 December 2026
+
+Maintainer reported Blender 5.3 functionality working, including optimized output, per-component segment controls, swapping native bevel profiles and working UVs. Screenshot showed different cross-section densities while retaining architectural form. Preview U worked; Render U was retained without claiming a separately verified final-render effect. The automated Blender UV probe has not been run by the assistant. See [release validation record](../validation/0.5.0.md).
+
+## Detailed regression and packaging gates (not all individually evidenced)
 
 - [ ] Install on Blender 5.2 and 5.3; enable, disable, reload and reopen a saved file.
 - [ ] Run existing G1–G5 regression suite and G6 Blender smoke.
