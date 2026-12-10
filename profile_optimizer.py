@@ -1,13 +1,12 @@
 """G6: opt-in, non-destructive production profiles; no recipe schema changes."""
 import json
-import math
 import uuid
 import bpy
-from bpy.props import CollectionProperty, IntProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, CollectionProperty, IntProperty, PointerProperty, StringProperty
 from bpy.types import Operator, PropertyGroup
 from mathutils import Vector
 
-from . import geometry, library, primitive_geometry, profile_presets, profile_transforms, properties, user_profiles
+from . import geometry, library, primitive_geometry, profile_presets, profile_transforms, properties, user_profiles, profile_sampling
 
 
 def _spans(spline):
@@ -19,66 +18,15 @@ def _spans(spline):
 
 
 def _line(c):
-    """Only collapse monotonic, collinear cubics, not loops or backtracking."""
-    a, h, k, b = c
-    d = b-a
-    size = d.length
-    if size <= 1e-10:
-        return False
-    v = d / size
-    eps = max(1e-10, size * 1e-7)
-    x, y = (h-a).dot(v), (k-a).dot(v)
-    return ((h-a-v*x).length <= eps and (k-a-v*y).length <= eps
-            and -eps <= x <= y+eps and y <= size+eps)
-
-
-def _split(c):
-    a,b,d,e = c
-    ab=(a+b)*.5; bd=(b+d)*.5; de=(d+e)*.5
-    left=(ab+bd)*.5; right=(bd+de)*.5
-    m=(left+right)*.5
-    return (a,ab,left,m),(m,right,de,e)
+    return profile_sampling.is_straight(c)
 
 
 def _distance_segment(p,a,b):
-    d=b-a
-    if d.length_squared <= 1e-24:
-        return (p-a).length
-    t=max(0.,min(1.,(p-a).dot(d)/d.length_squared))
-    return (p-(a+t*d)).length
+    return profile_sampling._distance_segment(p,a,b)
 
 
-def _angle(c):
-    vectors=[b-a for a,b in zip(c,c[1:]) if (b-a).length > 1e-12]
-    return sum(a.angle(b) for a,b in zip(vectors,vectors[1:]))
-
-
-def sample_span(c, quality, override=0):
-    """Global quality controls flatness and turn; explicit segments override it."""
-    if override:
-        n=max(1,min(256,int(override)))
-        if _line(c):
-            return [c[0].lerp(c[3],i/n) for i in range(n+1)]
-        return [geometry.cubic_bezier(*c,i/n) for i in range(n+1)]
-    if _line(c):
-        return [c[0],c[3]]
-    q=max(1,min(24,int(quality)))
-    size=sum((b-a).length for a,b in zip(c,c[1:]))
-    tolerance=max(1e-10,size * .08/(q*q))
-    angle_limit=math.radians(90/q)
-    points=[c[0]]
-    def visit(span,depth):
-        a,h,k,b=span
-        flat=max(_distance_segment(h,a,b),_distance_segment(k,a,b))
-        if flat <= tolerance and _angle(span) <= angle_limit:
-            points.append(b)
-        elif depth >= 12:
-            raise ValueError("Adaptive sampling limit reached; lower Global Resolution")
-        else:
-            left,right=_split(span)
-            visit(left,depth+1); visit(right,depth+1)
-    visit(c,0)
-    return points
+def sample_span(c,quality,override=0):
+    return [Vector(p) for p in profile_sampling.sample_span(c,quality,override)]
 
 
 def _record_spans(record):
@@ -206,6 +154,9 @@ def build_copy(context,source,quality,overrides,target=None):
         raise ValueError("Optimized profile exceeds the 250,000 point safety limit")
     data=(target.data if target is not None else source.data).copy()
     created=None
+    old_data=None
+    old_meta=None
+    swapped=False
     try:
         data.splines.clear()
         for old,pts in zip(source.data.splines,sampled):
@@ -237,14 +188,24 @@ def build_copy(context,source,quality,overrides,target=None):
             target=created
         else:
             old_data=target.data
+            old_meta=target.get("cpc_optimization_json")
             target.data=data
+            swapped=True
             target["cpc_optimization_json"]=meta
-            if old_data.users==0:
-                bpy.data.curves.remove(old_data)
         properties.capture_profile_adjust_baseline(target)
         properties._refresh_profile_dependents(context,target)
+        if old_data is not None and old_data.users==0:
+            bpy.data.curves.remove(old_data)
         return target
     except Exception:
+        if swapped:
+            target.data=old_data
+            if old_meta is not None:
+                target["cpc_optimization_json"]=old_meta
+            else:
+                target.pop("cpc_optimization_json",None)
+            properties.capture_profile_adjust_baseline(target)
+            properties._refresh_profile_dependents(context,target)
         if created is not None:
             bpy.data.objects.remove(created,do_unlink=True)
         if data.users==0:
@@ -297,6 +258,7 @@ class CPC_OT_OptimizeProfile(Operator):
     bl_description="Create or rebuild a separate sampled production profile without editing its original"
     bl_options={'REGISTER','UNDO'}
     quality: IntProperty(name="Global Resolution",min=1,max=24,default=6)
+    show_overrides: BoolProperty(name="Component Overrides",default=False,options={'SKIP_SAVE'})
     source_name: StringProperty(options={'HIDDEN','SKIP_SAVE'})
     target_name: StringProperty(options={'HIDDEN','SKIP_SAVE'})
     overrides: CollectionProperty(type=CPC_PG_OptimizationOverride,options={'HIDDEN','SKIP_SAVE'})
@@ -329,9 +291,11 @@ class CPC_OT_OptimizeProfile(Operator):
         layout=self.layout
         layout.label(text="Source: "+self.source_name)
         layout.prop(self,"quality")
-        layout.label(text="Component overrides: 0 = inherit")
-        for item in self.overrides:
-            layout.prop(item,"segments",text=item.label)
+        layout.prop(self,"show_overrides",icon='TRIA_DOWN' if self.show_overrides else 'TRIA_RIGHT',emboss=False)
+        if self.show_overrides:
+            layout.label(text="0 = inherit global; curved values are per span")
+            for item in self.overrides:
+                layout.prop(item,"segments",text=item.label)
         layout.label(text="Original profile and sweeps are not reassigned.",icon='INFO')
         layout.label(text="Native generated UVs may differ on the copy.",icon='ERROR')
 

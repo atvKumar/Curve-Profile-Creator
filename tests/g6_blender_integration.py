@@ -2,7 +2,8 @@
 import bpy
 import importlib
 import math
-from mathutils import Vector
+import json
+from mathutils import Vector, Matrix
 
 mods=[a.module for a in bpy.context.preferences.addons if a.module.split(".")[-1]=="curve_profile_creator"]
 assert len(mods)==1
@@ -29,7 +30,25 @@ b.handle_right=(1.55,0,0);c.handle_left=(2,.45,0)
 source=bpy.data.objects.new("G6_Source",data);coll.objects.link(source)
 source["cpc_profile"]=True;source["cpc_profile_id"]="g6-source"
 ctx.view_layer.update()
+# Give the actual source one LINE and one CUSTOM_BEZIER recipe member.
+# This tests component ownership rather than only the static-span fallback.
+identity=[list(row) for row in Matrix.Identity(4)]
+records=[
+    {"id":"g6-line","name":"Fascia","primitive_id":"LINE","parameters":{"width":1.},
+     "matrix_profile":identity,"sequence":0},
+    {"id":"g6-arc","name":"Custom arc","component_type":"CUSTOM_BEZIER",
+     "matrix_profile":identity,"sequence":1,"custom_bezier":{"version":1,"spline_type":"BEZIER",
+     "cyclic":False,"points":[{"co":list(bp.co),"handle_left":list(bp.handle_left),
+     "handle_right":list(bp.handle_right),"handle_left_type":"FREE","handle_right_type":"FREE"}
+     for bp in (b,c)]}}
+]
+source["cpc_recipe_version"]=13
+source["cpc_recipe_json"]=json.dumps(records)
+source["cpc_recipe_frame_json"]=json.dumps(identity)
+source["cpc_recipe_geometry_hash"]=u.curve_authority_hash(source)
 hash_before=u.curve_authority_hash(source)
+recipe_before=source["cpc_recipe_json"]
+assert opt.source_geometry(source,s.merge_tolerance)[1]==[["g6-line","g6-arc"]]
 s.active_profile=source
 s.smooth_by_angle=False
 def path(name):
@@ -49,7 +68,7 @@ assert not copy.get("cpc_recipe_json")
 first=copy.data.splines[0].points
 assert abs(first[1].co.x-1.)<1e-6
 copy_path=path("G6_copy_sweep");copy_path.data.bevel_object=copy
-same=opt.build_copy(ctx,source,6,{"spline-1-span-1":8},copy)
+same=opt.build_copy(ctx,source,6,{"g6-line":8},copy)
 assert same==copy and copy_path.data.bevel_object==copy
 assert abs(copy.data.splines[0].points[1].co.x-.125)<1e-6
 assert u.curve_authority_hash(source)==hash_before
@@ -59,7 +78,42 @@ assert abs(copy.data.splines[0].points[1].co.x-2.)<1e-6
 assert u.curve_authority_hash(source)==hash_before
 source.cpc_cross_section_resolution=5
 assert source.data.resolution_u==5
+assert source["cpc_recipe_json"]==recipe_before
+assert p._profile_recipe_was_authoritative(source)
 assert copy.data.splines[0].type=='POLY'
 print("G6 smoke PASS: copy isolation, override, rebuild, placement, native resolution")
-# UV comparison is a separate release gate: inspect actual mesh UV layers and
-# matching junction UV coordinates for original_path and copy_path in Blender.
+# Reset equal placement and compare actual UV coordinates of matching mesh
+# vertices, including seam/corner duplicates. The probe reports, not assumes,
+# equivalence. The release checklist requires the maintainer to review it.
+p.set_profile_placement_state(s,ctx,copy,uniform_scale=1.)
+opt.build_copy(ctx,source,6,{},copy)
+ctx.view_layer.update()
+def uv_snapshot(obj):
+    dg=ctx.evaluated_depsgraph_get()
+    eo=obj.evaluated_get(dg)
+    mesh=eo.to_mesh(preserve_all_data_layers=True,depsgraph=dg)
+    try:
+        layer=mesh.uv_layers.active
+        if not layer:
+            return None,len(mesh.vertices)
+        result={}
+        for loop in mesh.loops:
+            co=mesh.vertices[loop.vertex_index].co
+            key=tuple(round(float(x),5) for x in co)
+            uv=tuple(round(float(x),5) for x in layer.data[loop.index].uv)
+            result.setdefault(key,set()).add(uv)
+        return result,len(mesh.vertices)
+    finally:
+        eo.to_mesh_clear()
+a_uv,a_n=uv_snapshot(original_path)
+b_uv,b_n=uv_snapshot(copy_path)
+if a_uv is None or b_uv is None:
+    print("G6 UV GATE: REVIEW — one or both evaluated meshes have no active UV layer")
+else:
+    shared=set(a_uv)&set(b_uv)
+    mismatches=sum(a_uv[k]!=b_uv[k] for k in shared)
+    print(f"G6 UV GATE: {len(shared)} common positions; {mismatches} UV mismatches; vertices {a_n} -> {b_n}")
+    if not shared or mismatches:
+        print("G6 UV GATE: REVIEW REQUIRED — do not claim UV equivalence")
+    else:
+        print("G6 UV GATE: matching-position probe PASS (not a complete UV equivalence guarantee)")
