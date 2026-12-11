@@ -13,9 +13,9 @@ from bpy.props import (
 )
 from bpy.types import AddonPreferences, PropertyGroup
 
-from .architectural_recipes import ARCHITECTURAL_COMPONENT_ITEMS
+from .architectural_recipes import ARCHITECTURAL_COMPONENT_ITEMS, EXTENSION_DIRECTION_ITEMS
 from .constructed_shapes import CONSTRUCTED_SHAPE_ITEMS
-from . import compound_geometry, primitive_geometry, profile_transforms, user_profiles
+from . import compound_geometry, primitive_geometry, profile_transforms, user_profiles, scotia_geometry, semantic_paths
 
 
 def _profile_poll(_self, obj):
@@ -301,6 +301,25 @@ def set_profile_placement_state(settings, context, profile=None, state=None, **c
     return target
 
 
+def _profile_placement_get(key):
+    """Read the actual profile's persisted transform; no selection-side writes."""
+    def get(profile):
+        return float(profile_transforms.profile_placement_state(profile)[key])
+    return get
+
+
+def _profile_placement_set(key):
+    """Route the UI value to its explicit profile owner, never a stale pointer."""
+    def set_value(profile, value):
+        context = bpy.context
+        scene = getattr(context, "scene", None)
+        settings = getattr(scene, "cpc_settings", None)
+        if settings is None or not _profile_poll(None, profile):
+            return
+        set_profile_placement_state(settings, context, profile, **{key: float(value)})
+    return set_value
+
+
 def ensure_profile_placement_applied(settings, context, profile=None):
     """Rebuild visible geometry from neutral data and the stored CPC placement.
 
@@ -452,9 +471,9 @@ def _cyma_primary_depth(width, height, bias, primitive_id):
 
 def _arch_cyma_primitive(component_id):
     component_id = str(component_id or "").upper()
-    if component_id == "CYMA_RECTA_FILLETS":
+    if component_id in {"CYMA_RECTA_FILLETS","CYMA_RECTA_PROFILE"}:
         return "CYMA_RECTA"
-    if component_id == "CYMA_REVERSA_FILLETS":
+    if component_id in {"CYMA_REVERSA_FILLETS","CYMA_REVERSA_PROFILE"}:
         return "CYMA_REVERSA"
     return ""
 
@@ -604,21 +623,65 @@ def _update_arch_arc_mode(self, _context):
         pass
 
 
+def _step_value(owner,prefix,key):
+    values={k:getattr(owner,prefix+k) for k in ("step_index","step_count","step_overrides","tread1","rise1","equal_steps")}
+    values["step_index"]=min(values["step_index"],values["step_count"])
+    return semantic_paths.step_size(values)[0 if key=="step_tread" else 1]
+
+def _set_step_value(owner,prefix,key,value):
+    values={k:getattr(owner,prefix+k) for k in ("step_index","step_count","step_overrides","tread1","rise1","equal_steps")}
+    values["step_index"]=min(values["step_index"],values["step_count"])
+    result=semantic_paths.edit(values,key,value)
+    if values["equal_steps"]:
+        field="tread1" if key=="step_tread" else "rise1"
+        setattr(owner,prefix+field,result[field])
+    else:
+        setattr(owner,prefix+"step_overrides",result["step_overrides"])
+
+def _sync_scene_quirks(self, _context):
+    """Keep creation fields equal even when the user later unlinks them."""
+    if self.arch_equal_quirks:
+        self.arch_quirk_end_width=self.arch_quirk_start_width
+        self.arch_quirk_end_depth=self.arch_quirk_start_depth
+
+
 def _update_arch_component_defaults(self, _context):
     component_id = str(getattr(self, "arch_component", "") or "").upper()
-    if component_id == 'CLASSICAL_SCOTIA':
+    if component_id in semantic_paths.EXTENSION_IDS:
+        # New selections start bare except Chamfer, whose historical shape
+        # includes equal horizontal fillets directed towards local -X.
+        chamfer=component_id=="CHAMFER_PROFILE"
+        self.arch_start_enabled=chamfer
+        self.arch_end_enabled=chamfer
+        self.arch_start_direction='NEG_X'
+        self.arch_end_direction='NEG_X' if chamfer else 'POS_X'
+        if chamfer: self.arch_equal_fillets=True
+    if component_id in semantic_paths.CORES:
+        self.arch_arc_construction_mode='ARC_DEPTH'
+        self.arch_arc_depth=primitive_geometry.default_arc_depth_for_primitive(semantic_paths.CORES[component_id],self.arch_width)
+    if component_id=="QUIRK_BEAD":
+        self.arch_width=.020
+        self.arch_arc_depth=.010
+        return
+    if component_id in {'CLASSICAL_SCOTIA','SCOTIA_PROFILE'}:
         try:
             # Height/3 gives lower:upper radius = 2:1, a canonical compass
             # starting proportion while remaining directly editable through W/H.
             self.arch_arc_construction_mode = 'ARC_DEPTH'
-            self.arch_width = max(float(self.arch_height) / 3.0, 0.0001)
+            height = float(self.arch_height)
+            optical = self.arch_scotia_mode == 'OPTICAL'
+            self.arch_width = max(height * (.25 if optical else 1.0/3.0), 0.0001)
+            if optical:
+                defaults = scotia_geometry.normalize(height, {"scotia_mode":"OPTICAL"})
+                for key in scotia_geometry.COORD_KEYS + scotia_geometry.TENSION_KEYS:
+                    setattr(self, "arch_"+key, defaults[key])
             self.arch_fullness = 1.0
             self.arch_secondary_fullness = 1.0
         except Exception:
             pass
         return
 
-    if component_id == 'NOSE_COVE':
+    if component_id in {'NOSE_COVE','NOSE_COVE_PROFILE'}:
         try:
             self.arch_arc_construction_mode = 'ARC_DEPTH'
             self.arch_arc_depth = primitive_geometry.default_torus_arc_depth(float(self.arch_width))
@@ -682,8 +745,43 @@ def _update_library_preference(self, context):
     user_profiles.on_preference_library_path_changed(self, context)
 
 
+def _update_repeat_shortcut(self, context):
+    from . import operators
+    operators.refresh_repeat_keymap(context)
+
+
 class CPC_AddonPreferences(AddonPreferences):
     bl_idname = __package__
+
+    ui_tab: EnumProperty(
+        name="CPC Workspace",
+        description="Choose the visible CPC workflow",
+        items=(
+            ('BUILD', "Build", "Create and edit profiles"),
+            ('LIBRARY', "Library", "Browse and save profiles"),
+            ('SWEEP', "Sweep", "Apply a profile using Blender's native sweep"),
+        ),
+        default='BUILD',
+    )
+
+    auto_place: BoolProperty(
+        name="Auto Place",
+        description="Start interactive placement when selecting a catalogue component",
+        default=False,
+    )
+
+    repeat_shortcut: EnumProperty(
+        name="Tangent Repeat Shortcut",
+        description="Only overrides this shortcut for a selected placed CPC component in the active Build session",
+        items=(
+            ('SHIFT_R',"Shift+R","Repeat along the tangent"),
+            ('SPACE',"Spacebar","Repeat along the tangent"),
+            ('SHIFT_SPACE',"Shift+Space","Repeat along the tangent"),
+            ('NONE',"None","Use the sidebar button only"),
+        ),
+        default='SHIFT_R',
+        update=_update_repeat_shortcut,
+    )
 
     user_profile_library_path: StringProperty(
         name="User Profile Library",
@@ -696,12 +794,27 @@ class CPC_AddonPreferences(AddonPreferences):
     def draw(self, context):
         layout = self.layout
         layout.prop(self, "user_profile_library_path", text="User Profile Library")
+        layout.prop(self,"auto_place")
+        layout.prop(self,"repeat_shortcut")
         note = layout.row()
         note.enabled = False
         note.label(text="Custom folders are reused across Blender files; blank uses extension-managed storage")
 
 
 class CPC_PG_Settings(PropertyGroup):
+    auto_place: BoolProperty(name="Auto Place",default=False)
+
+    ui_tab: EnumProperty(
+        name="CPC Workspace",
+        description="Choose the visible CPC workflow",
+        items=(
+            ('BUILD', "Build", "Create and edit profiles"),
+            ('LIBRARY', "Library", "Browse and save profiles"),
+            ('SWEEP', "Sweep", "Apply a profile using Blender's native sweep"),
+        ),
+        default='BUILD',
+    )
+
     viewport_guides: BoolProperty(
         name="Viewport Guides",
         description="Show CPC transient anchor, HUD and snap-intent overlays in the 3D Viewport",
@@ -775,9 +888,9 @@ class CPC_PG_Settings(PropertyGroup):
     )
 
     show_arch_component_parameters: BoolProperty(
-        name="Packed Component Parameters",
-        description="Show the packed parameter surface for the selected Constructed or Architectural component",
-        default=False,
+        name="Manual Edit",
+        description="Show the native manual parameters for the selected Constructed or Architectural component",
+        default=True,
     )
 
     maintain_connected_parts: BoolProperty(
@@ -811,7 +924,7 @@ class CPC_PG_Settings(PropertyGroup):
             ('CONSTRUCTED', "Constructed", "Place a packed shape assembled from canonical local line geometry"),
             ('ARCH', "Architectural", "Place a packed multi-part architectural component"),
         ),
-        default='BASIC',
+        default='ARCH',
     )
 
     constructed_shape: EnumProperty(
@@ -825,10 +938,17 @@ class CPC_PG_Settings(PropertyGroup):
         name="Architectural Component",
         description="Common architectural composition built from ordinary CPC parts",
         items=ARCHITECTURAL_COMPONENT_ITEMS,
-        default='OVOLO_FILLETS',
+        default='LINE_PROFILE',
         update=_update_arch_component_defaults,
     )
 
+    arch_scotia_mode: EnumProperty(name="Scotia Construction", items=scotia_geometry.MODE_ITEMS, default='OPTICAL')
+    arch_scotia_p1_x: FloatProperty(name="P1 X", default=0.00321, unit='LENGTH', precision=5, soft_min=-1.0, soft_max=1.0)
+    arch_scotia_p1_y: FloatProperty(name="P1 Y", default=0.00087, min=0.0, unit='LENGTH', precision=5, soft_max=1.0)
+    arch_scotia_p2_x: FloatProperty(name="P2 X", default=-0.0027, unit='LENGTH', precision=5, soft_min=-1.0, soft_max=1.0)
+    arch_scotia_p2_y: FloatProperty(name="P2 Y", default=0.02652, min=0.0, unit='LENGTH', precision=5, soft_max=1.0)
+    arch_scotia_start_tension: FloatProperty(name="Start Tension", default=0.95, min=0.05, max=2.0, precision=3)
+    arch_scotia_end_tension: FloatProperty(name="End Tension", default=0.75, min=0.05, max=2.0, precision=3)
     arch_width: FloatProperty(name="Width", default=0.030, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_height: FloatProperty(name="Height", default=0.030, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_fullness: FloatProperty(name="Fullness", default=1.0, min=0.2, max=1.8, precision=2)
@@ -858,7 +978,11 @@ class CPC_PG_Settings(PropertyGroup):
     arch_convex_fullness: FloatProperty(name="Convex Fullness", default=1.0, min=0.2, max=1.8, precision=2)
     arch_fillet_a: FloatProperty(name="Fillet A", default=0.005, min=0.0001, soft_max=0.25, unit='LENGTH')
     arch_fillet_b: FloatProperty(name="Fillet B", default=0.005, min=0.0001, soft_max=0.25, unit='LENGTH')
-    arch_equal_fillets: BoolProperty(name="Equal Fillets", default=True)
+    arch_equal_fillets: BoolProperty(name="Equal Fillets", default=False)
+    arch_start_direction: EnumProperty(name="Start Direction", items=EXTENSION_DIRECTION_ITEMS, default='NEG_X')
+    arch_end_direction: EnumProperty(name="End Direction", items=EXTENSION_DIRECTION_ITEMS, default='POS_X')
+    arch_start_angle: FloatProperty(name="Start Angle", default=math.pi, unit='ROTATION', subtype='ANGLE')
+    arch_end_angle: FloatProperty(name="End Angle", default=0.0, unit='ROTATION', subtype='ANGLE')
     arch_fascia: FloatProperty(name="Fascia", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_secondary_width: FloatProperty(name="Secondary Width", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_secondary_arc_depth: FloatProperty(
@@ -882,6 +1006,23 @@ class CPC_PG_Settings(PropertyGroup):
     arch_tread2: FloatProperty(name="Tread 2", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_rise2: FloatProperty(name="Rise 2", default=0.015, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_equal_steps: BoolProperty(name="Equal Steps", default=True)
+    arch_shape_mode: EnumProperty(name="Shape",items=PARAMETRIC_SHAPE_ITEMS,default='CIRCLE')
+    arch_start_enabled: BoolProperty(name="Start Extension", default=False)
+    arch_end_enabled: BoolProperty(name="End Extension", default=False)
+    arch_step_count: IntProperty(name="Step Count", default=2, min=1, max=64)
+    arch_step_index: IntProperty(name="Edit Step", default=1, min=1, max=64)
+    arch_step_overrides: StringProperty(name="Step Overrides", default="{}")
+    arch_step_tread: FloatProperty(name="Tread",unit="LENGTH",min=1e-6,get=lambda s:_step_value(s,"arch_","step_tread"),set=lambda s,v:_set_step_value(s,"arch_","step_tread",v))
+    arch_step_rise: FloatProperty(name="Rise",unit="LENGTH",min=1e-6,get=lambda s:_step_value(s,"arch_","step_rise"),set=lambda s,v:_set_step_value(s,"arch_","step_rise",v))
+    arch_nose_mode: EnumProperty(name="Nosing", items=semantic_paths.NOSES, default="NONE")
+    arch_quirk_mode: EnumProperty(name="Quirks", items=semantic_paths.QUIRKS, default="BOTH")
+    arch_equal_quirks: BoolProperty(name="Equal Quirks", description="Link both recess widths and depths", default=True, update=_sync_scene_quirks)
+    arch_nose_projection: FloatProperty(name="nose projection", default=0.004, min=0.000001, soft_max=1.0, unit="LENGTH")
+    arch_nose_depth: FloatProperty(name="nose depth", default=0.004, min=0.000001, soft_max=1.0, unit="LENGTH")
+    arch_quirk_start_width: FloatProperty(name="quirk start width", default=0.003, min=0.000001, soft_max=1.0, unit="LENGTH", update=_sync_scene_quirks)
+    arch_quirk_end_width: FloatProperty(name="quirk end width", default=0.003, min=0.000001, soft_max=1.0, unit="LENGTH")
+    arch_quirk_start_depth: FloatProperty(name="quirk start depth", default=0.002, min=0.000001, soft_max=1.0, unit="LENGTH", update=_sync_scene_quirks)
+    arch_quirk_end_depth: FloatProperty(name="quirk end depth", default=0.002, min=0.000001, soft_max=1.0, unit="LENGTH")
 
     parametric_part: EnumProperty(
         name="Component",
@@ -984,6 +1125,36 @@ class CPC_PG_Settings(PropertyGroup):
         max=90.0,
     )
 
+    snap_grid: BoolProperty(
+        name="Grid",
+        description="Snap placement to the fixed XY construction grid relative to the 3D cursor",
+        default=False,
+    )
+    snap_grid_spacing: FloatProperty(
+        name="Grid Spacing",
+        description="Fixed construction-grid increment; independent of viewport zoom",
+        default=0.005,
+        min=0.000001,
+        soft_max=1.0,
+        unit='LENGTH',
+        precision=4,
+    )
+    snap_endpoints: BoolProperty(
+        name="Endpoints",
+        description="Snap to CPC endpoints and builder origin; endpoint connections are preserved",
+        default=True,
+    )
+    snap_tangents: BoolProperty(
+        name="Tangents",
+        description="Snap to tangent continuation rays",
+        default=True,
+    )
+    snap_midpoints: BoolProperty(
+        name="Midpoints",
+        description="Snap to CPC component midpoints with hosted attachments",
+        default=True,
+    )
+
     snap_pixels: IntProperty(
         name="Snap Radius",
         description="Screen-space endpoint snap radius during modal placement",
@@ -1053,10 +1224,10 @@ class CPC_PG_Settings(PropertyGroup):
 
     sweep_path_mode: EnumProperty(
         name="Path Mode",
-        description="Auto creates horizontal coplanar selections as stable 2D paths; force 2D or 3D when required",
+        description="Auto uses 2D for horizontal coplanar edge selections; explicit 2D rejects nonplanar paths",
         items=(
             ('AUTO', "Auto Planar", "Use 2D for horizontal coplanar selected edges, otherwise 3D"),
-            ('2D', "2D", "Force the generated path into its XY plane while preserving average Z elevation"),
+            ('2D', "2D", "Use a planar path; reject nonplanar input rather than flatten it"),
             ('3D', "3D", "Always create a 3D path and use Blender twist calculation"),
         ),
         default='AUTO',
@@ -1136,7 +1307,7 @@ class CPC_PG_Settings(PropertyGroup):
         name="Smooth by Angle",
         description="Add Blender's bundled Smooth by Angle Geometry Nodes modifier to newly generated/applied sweeps",
         default=True,
-        update=_update_smooth_enabled,
+        # Creation setting; Apply Path Settings explicitly updates a sweep.
     )
 
     smooth_angle: FloatProperty(
@@ -1146,14 +1317,14 @@ class CPC_PG_Settings(PropertyGroup):
         min=0.0,
         max=math.pi,
         unit='ROTATION',
-        update=_update_smooth_angle,
+        # Creation setting; Apply Path Settings explicitly updates a sweep.
     )
 
     fill_caps: BoolProperty(
         name="Fill Caps",
         description="Control CPC sweep end caps; 2D paths also use None/Both fill consistently",
         default=False,
-        update=_update_fill_caps,
+        # Creation setting; Apply Path Settings explicitly updates a sweep.
     )
 
     hide_builder_parts: BoolProperty(
@@ -1170,6 +1341,18 @@ def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.cpc_settings = PointerProperty(type=CPC_PG_Settings)
+
+    # Object-owned proxy properties use the same canonical placement state.
+    # Drawing a different sweep automatically displays its profile's values.
+    for attr, key, kwargs in (
+        ("cpc_placement_offset_x", "offset_x", dict(name="Offset X", unit='LENGTH')),
+        ("cpc_placement_offset_y", "offset_y", dict(name="Offset Y", unit='LENGTH')),
+        ("cpc_placement_scale", "uniform_scale", dict(name="Uniform Scale", min=0.001, soft_max=10.0, precision=3)),
+        ("cpc_placement_rotation", "rotation", dict(name="Rotation", unit='ROTATION')),
+    ):
+        setattr(bpy.types.Object, attr, FloatProperty(
+            get=_profile_placement_get(key), set=_profile_placement_set(key), **kwargs
+        ))
 
     bpy.types.Object.cpc_param_width = FloatProperty(
         name="Width",
@@ -1258,6 +1441,13 @@ def register():
     # Packed public parameter surface for built-in Architectural Components.
     # Only the controller object in an instance owns meaningful values; selecting
     # any child resolves back to that controller in the UI.
+    bpy.types.Object.cpc_arch_scotia_mode = EnumProperty(name="Scotia Construction", items=scotia_geometry.MODE_ITEMS, default='CLASSICAL', update=_update_arch_component)
+    bpy.types.Object.cpc_arch_scotia_p1_x = FloatProperty(name="P1 X", default=0.00321, unit='LENGTH', precision=5, soft_min=-1.0, soft_max=1.0, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_scotia_p1_y = FloatProperty(name="P1 Y", default=0.00087, min=0.0, unit='LENGTH', precision=5, soft_max=1.0, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_scotia_p2_x = FloatProperty(name="P2 X", default=-0.0027, unit='LENGTH', precision=5, soft_min=-1.0, soft_max=1.0, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_scotia_p2_y = FloatProperty(name="P2 Y", default=0.02652, min=0.0, unit='LENGTH', precision=5, soft_max=1.0, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_scotia_start_tension = FloatProperty(name="Start Tension", default=0.95, min=0.05, max=2.0, precision=3, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_scotia_end_tension = FloatProperty(name="End Tension", default=0.75, min=0.05, max=2.0, precision=3, update=_update_arch_component)
     bpy.types.Object.cpc_arch_width = FloatProperty(name="Width", default=0.030, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_height = FloatProperty(name="Height", default=0.030, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_fullness = FloatProperty(name="Fullness", default=1.0, min=0.2, max=1.8, precision=2, update=_update_arch_component)
@@ -1289,6 +1479,10 @@ def register():
     bpy.types.Object.cpc_arch_fillet_a = FloatProperty(name="Fillet A", default=0.005, min=0.0001, soft_max=0.25, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_fillet_b = FloatProperty(name="Fillet B", default=0.005, min=0.0001, soft_max=0.25, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_equal_fillets = BoolProperty(name="Equal Fillets", default=True, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_start_direction = EnumProperty(name="Start Direction", items=EXTENSION_DIRECTION_ITEMS, default='TANGENT', update=_update_arch_component)
+    bpy.types.Object.cpc_arch_end_direction = EnumProperty(name="End Direction", items=EXTENSION_DIRECTION_ITEMS, default='TANGENT', update=_update_arch_component)
+    bpy.types.Object.cpc_arch_start_angle = FloatProperty(name="Start Angle", default=math.pi, unit='ROTATION', subtype='ANGLE', update=_update_arch_component)
+    bpy.types.Object.cpc_arch_end_angle = FloatProperty(name="End Angle", default=0.0, unit='ROTATION', subtype='ANGLE', update=_update_arch_component)
     bpy.types.Object.cpc_arch_fascia = FloatProperty(name="Fascia", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_secondary_width = FloatProperty(name="Secondary Width", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_secondary_arc_depth = FloatProperty(
@@ -1313,6 +1507,23 @@ def register():
     bpy.types.Object.cpc_arch_tread2 = FloatProperty(name="Tread 2", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_rise2 = FloatProperty(name="Rise 2", default=0.015, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_equal_steps = BoolProperty(name="Equal Steps", default=True, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_shape_mode = EnumProperty(name="Shape",items=PARAMETRIC_SHAPE_ITEMS,default='CIRCLE',update=_update_arch_component)
+    bpy.types.Object.cpc_arch_start_enabled = BoolProperty(name="Start Extension", default=False, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_end_enabled = BoolProperty(name="End Extension", default=False, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_step_count = IntProperty(name="Step Count", default=2, min=1, max=64, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_step_index = IntProperty(name="Edit Step", default=1, min=1, max=64)
+    bpy.types.Object.cpc_arch_step_overrides = StringProperty(name="Step Overrides", default="{}", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_step_tread = FloatProperty(name="Tread",unit="LENGTH",min=1e-6,get=lambda s:_step_value(s,"cpc_arch_","step_tread"),set=lambda s,v:_set_step_value(s,"cpc_arch_","step_tread",v))
+    bpy.types.Object.cpc_arch_step_rise = FloatProperty(name="Rise",unit="LENGTH",min=1e-6,get=lambda s:_step_value(s,"cpc_arch_","step_rise"),set=lambda s,v:_set_step_value(s,"cpc_arch_","step_rise",v))
+    bpy.types.Object.cpc_arch_nose_mode = EnumProperty(name="Nosing", items=semantic_paths.NOSES, default="NONE", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_quirk_mode = EnumProperty(name="Quirks", items=semantic_paths.QUIRKS, default="BOTH", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_equal_quirks = BoolProperty(name="Equal Quirks", description="Link both recess widths and depths", default=False, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_nose_projection = FloatProperty(name="nose projection", default=0.004, min=0.000001, soft_max=1.0, unit="LENGTH", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_nose_depth = FloatProperty(name="nose depth", default=0.004, min=0.000001, soft_max=1.0, unit="LENGTH", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_quirk_start_width = FloatProperty(name="quirk start width", default=0.003, min=0.000001, soft_max=1.0, unit="LENGTH", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_quirk_end_width = FloatProperty(name="quirk end width", default=0.003, min=0.000001, soft_max=1.0, unit="LENGTH", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_quirk_start_depth = FloatProperty(name="quirk start depth", default=0.002, min=0.000001, soft_max=1.0, unit="LENGTH", update=_update_arch_component)
+    bpy.types.Object.cpc_arch_quirk_end_depth = FloatProperty(name="quirk end depth", default=0.002, min=0.000001, soft_max=1.0, unit="LENGTH", update=_update_arch_component)
     bpy.types.Object.cpc_part_rotation = FloatProperty(
         name="Part Rotation",
         description="Rotate this CPC construction part around its chosen Edit Anchor; the opposite endpoint-junction side follows according to Maintain Connected Parts",
@@ -1331,8 +1542,29 @@ def unregister():
         bpy.app.handlers.load_post.remove(_initialise_loaded_cpc_state)
 
     for attr in (
+        "cpc_placement_offset_x",
+        "cpc_placement_offset_y",
+        "cpc_placement_scale",
+        "cpc_placement_rotation",
         "cpc_part_rotation",
         "cpc_arch_equal_steps",
+        "cpc_arch_shape_mode",
+        "cpc_arch_start_enabled",
+        "cpc_arch_end_enabled",
+        "cpc_arch_step_count",
+        "cpc_arch_step_index",
+        "cpc_arch_step_overrides",
+        "cpc_arch_step_tread",
+        "cpc_arch_step_rise",
+        "cpc_arch_nose_mode",
+        "cpc_arch_quirk_mode",
+        "cpc_arch_equal_quirks",
+        "cpc_arch_nose_projection",
+        "cpc_arch_nose_depth",
+        "cpc_arch_quirk_start_width",
+        "cpc_arch_quirk_end_width",
+        "cpc_arch_quirk_start_depth",
+        "cpc_arch_quirk_end_depth",
         "cpc_arch_rise2",
         "cpc_arch_tread2",
         "cpc_arch_rise1",
@@ -1344,6 +1576,10 @@ def unregister():
         "cpc_arch_secondary_width",
         "cpc_arch_fascia",
         "cpc_arch_equal_fillets",
+        "cpc_arch_start_direction",
+        "cpc_arch_end_direction",
+        "cpc_arch_start_angle",
+        "cpc_arch_end_angle",
         "cpc_arch_fillet_b",
         "cpc_arch_fillet_a",
         "cpc_arch_convex_fullness",
@@ -1355,6 +1591,13 @@ def unregister():
         "cpc_arch_fullness",
         "cpc_arch_height",
         "cpc_arch_width",
+        "cpc_arch_scotia_mode",
+        "cpc_arch_scotia_p1_x",
+        "cpc_arch_scotia_p1_y",
+        "cpc_arch_scotia_p2_x",
+        "cpc_arch_scotia_p2_y",
+        "cpc_arch_scotia_start_tension",
+        "cpc_arch_scotia_end_tension",
         "cpc_param_convex_fullness",
         "cpc_param_concave_fullness",
         "cpc_param_fullness",

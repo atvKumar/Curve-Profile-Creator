@@ -485,7 +485,7 @@ def profile_type_for_save(obj) -> tuple[str, str]:
             return profile_presets.PROFILE_TYPE_STATIC, "Object transform differs from the committed CPC profile frame"
     except Exception:
         pass
-    if recipe_raw and recipe_version >= profile_presets.MIN_PARAMETRIC_RECIPE_SCHEMA and stored_hash:
+    if recipe_raw and profile_presets.MIN_PARAMETRIC_RECIPE_SCHEMA <= recipe_version <= profile_presets.CURRENT_RECIPE_SCHEMA and stored_hash:
         try:
             if stored_hash == curve_authority_hash(obj):
                 return profile_presets.PROFILE_TYPE_PARAMETRIC, "Editable CPC recipe is authoritative"
@@ -518,6 +518,68 @@ def _unique_paths(directory, name):
         index += 1
 
 
+_LIBRARY_METADATA_KEY = "cpc_library_metadata_json"
+
+
+def _remember_library_metadata(obj, document):
+    obj[_LIBRARY_METADATA_KEY] = json.dumps(
+        profile_presets.library_metadata_snapshot(document), ensure_ascii=False, sort_keys=True)
+    obj["cpc_user_preset_id"] = str(document.get("id") or "")
+    obj["cpc_user_preset_type"] = str(document.get("profile_type", profile_presets.PROFILE_TYPE_STATIC))
+
+
+def _source_preset(settings, preset_id):
+    """Resolve by actual ID, never by the selected library row or file name."""
+    if not preset_id:
+        return None
+    _ensure_index(settings)
+    matches = [m for m in _METADATA_CACHE.values() if m.get("preset_id") == preset_id]
+    if len(matches) != 1:
+        return None
+    path = matches[0]["preset_path"]
+    try:
+        document = load_document(path)
+        if str(document.get("id") or "") == preset_id:
+            return path, document
+    except Exception:
+        pass
+    return None
+
+
+def metadata_for_save(obj, settings):
+    """Read the object snapshot; support scenes loaded by earlier CPC builds."""
+    if not obj:
+        return {}
+    identity = str(obj.get("cpc_user_preset_id", "") or "")
+    try:
+        snapshot = json.loads(str(obj.get(_LIBRARY_METADATA_KEY, "") or "{}"))
+        if identity and isinstance(snapshot, dict) and snapshot.get("preset_id") == identity:
+            return snapshot
+    except (ValueError, TypeError):
+        pass
+    candidate = _source_preset(settings, identity)
+    return profile_presets.library_metadata_snapshot(candidate[1]) if candidate else (
+        {"preset_id":identity, "revision":1} if identity else {})
+
+
+def overwrite_candidate(obj, settings):
+    """Return a confirmation token bound to the actual source ID, file and contents."""
+    snapshot = metadata_for_save(obj, settings)
+    candidate = _source_preset(settings, str(snapshot.get("preset_id") or ""))
+    if not candidate:
+        return None
+    path, document = candidate
+    digest = profile_presets.stable_digest(document)
+    if snapshot.get("digest") and snapshot["digest"] != digest:
+        # Never replace a library revision changed since the profile was loaded.
+        return None
+    token = profile_presets.stable_digest({
+        "path":os.path.normcase(os.path.realpath(path)),
+        "id":document["id"], "digest":digest,
+    })
+    return {"path":path, "document":document, "token":token}
+
+
 def _metadata_for_document(document, preset_path):
     preview = document.get("preview") if isinstance(document.get("preview"), dict) else {}
     preview_file = str(preview.get("file", "") or "")
@@ -536,6 +598,7 @@ def _metadata_for_document(document, preset_path):
         "source_reference": source["reference"],
         "source_url": source["url"],
         "source_license": source["license"],
+        **profile_presets.preset_provenance(document),
         "preset_path": preset_path,
         "preview_path": preview_path,
     }
@@ -547,13 +610,14 @@ def save_profile_preset(
     name: str,
     extension_version: str,
     *,
-    description: str = "",
-    category: str = "",
-    tags=(),
-    source_collection: str = "",
-    source_reference: str = "",
-    source_url: str = "",
-    source_license: str = "",
+    description: str | None = None,
+    category: str | None = None,
+    tags=None,
+    source_collection: str | None = None,
+    source_reference: str | None = None,
+    source_url: str | None = None,
+    source_license: str | None = None,
+    overwrite_token: str = "",
 ) -> dict:
     if not obj or obj.type != 'CURVE':
         raise ValueError("Select a complete Curve profile to save")
@@ -561,19 +625,40 @@ def save_profile_preset(
         raise ValueError("Commit the CPC construction first, then save the completed profile preset")
 
     _ensure_index(settings)
+    if obj.get("cpc_recipe_json") and int(obj.get("cpc_recipe_version",0))>profile_presets.CURRENT_RECIPE_SCHEMA:
+        raise ValueError("Unsupported newer CPC recipe; source retained")
     preset_type, reason = profile_type_for_save(obj)
     directory = library_dir(settings)
-    stem, preset_path, preview_path = _unique_paths(directory, name or obj.name)
+    inherited = metadata_for_save(obj, settings)
+    description = inherited.get("description","") if description is None else description
+    category = inherited.get("category","") if category is None else category
+    tags = inherited.get("tags",[]) if tags is None else tags
+    source_collection = inherited.get("source_collection","") if source_collection is None else source_collection
+    source_reference = inherited.get("source_reference","") if source_reference is None else source_reference
+    source_url = inherited.get("source_url","") if source_url is None else source_url
+    source_license = inherited.get("source_license","") if source_license is None else source_license
+    replaced = None
+    if overwrite_token:
+        target = overwrite_candidate(obj,settings)
+        if not target or target["token"] != overwrite_token:
+            raise ValueError("Source preset changed or is unavailable; use Save New or reload it")
+        replaced = target["document"]
+        preset_path = target["path"]
+        preview_path = os.path.splitext(preset_path)[0]+".png"
+    else:
+        stem, preset_path, preview_path = _unique_paths(directory, name or obj.name)
+    identity, provenance = profile_presets.next_preset_identity(inherited,overwrite_document=replaced)
     category = _clean_category_name(category)
     tags = _normalize_tags(tags)
 
     if preset_type == profile_presets.PROFILE_TYPE_PARAMETRIC:
         geometry_data = curve_geometry_snapshot(obj, static_visible=False)
         recipe = {
-            "schema_version": int(obj.get("cpc_recipe_version", profile_presets.MIN_PARAMETRIC_RECIPE_SCHEMA)),
+            "schema_version": profile_presets.CURRENT_RECIPE_SCHEMA,
             "transform_version": int(obj.get("cpc_recipe_transform_version", profile_transforms.PROFILE_TRANSFORM_SCHEMA)),
             "frame_policy": str(obj.get("cpc_recipe_frame_policy", profile_transforms.PROFILE_FRAME_POLICY)),
-            "records": _read_recipe_records(obj),
+            "records": profile_presets.migrate_recipe_records(_read_recipe_records(obj),
+                       int(obj.get("cpc_recipe_version",profile_presets.MIN_PARAMETRIC_RECIPE_SCHEMA))),
         }
     else:
         geometry_data = curve_geometry_snapshot(obj, static_visible=True)
@@ -582,7 +667,8 @@ def save_profile_preset(
     document = {
         "format": profile_presets.PRESET_FORMAT,
         "format_version": profile_presets.PRESET_FORMAT_VERSION,
-        "id": profile_presets.new_preset_id(),
+        "id": identity,
+        "provenance": provenance,
         "name": str(name or obj.name),
         "description": str(description or "").strip(),
         "profile_type": preset_type,
@@ -592,6 +678,9 @@ def save_profile_preset(
         "geometry": geometry_data,
         "preview": {"file": os.path.basename(preview_path)},
     }
+    if replaced is not None:
+        document["created_utc"] = replaced.get("created_utc",document["created_utc"])
+        document["modified_utc"] = int(time.time())
     if profile_transforms.has_profile_placement_state(obj):
         document["placement"] = profile_transforms.profile_placement_state(obj)
     source = {
@@ -605,13 +694,29 @@ def save_profile_preset(
     if recipe is not None:
         document["recipe"] = recipe
 
+    profile_presets.validate_preset_document(document)
+    # Check again immediately before replacement; never overwrite an unrelated
+    # or externally modified file after the confirmation dialog.
+    if overwrite_token:
+        target = overwrite_candidate(obj,settings)
+        if not target or target["token"] != overwrite_token:
+            raise ValueError("Source preset changed before save; no replacement written")
     _atomic_write_json(preset_path, document)
+    _remember_library_metadata(obj, document)
 
     thumbnail_error = ""
+    temp_preview = preview_path + "." + uuid.uuid4().hex + ".tmp.png"
     try:
-        generate_thumbnail(geometry_data, preview_path)
+        generate_thumbnail(geometry_data, temp_preview)
+        os.replace(temp_preview,preview_path)
     except Exception as exc:
         thumbnail_error = str(exc)
+    finally:
+        if os.path.isfile(temp_preview):
+            try:
+                os.remove(temp_preview)
+            except OSError:
+                pass
 
     if category:
         _ensure_category_registered(settings, category)
@@ -633,7 +738,7 @@ def save_profile_preset(
             settings.user_profile_category_filter = category if category else CATEGORY_UNCATEGORIZED
     except Exception:
         pass
-    rebuild_visible(settings)
+    rebuild_visible(settings, force_preview_reload=bool(replaced))
     try:
         settings.user_profile_selected = metadata["identifier"]
     except Exception:
@@ -719,8 +824,7 @@ def load_profile_preset(context, settings, identifier: str):
     coll = library.ensure_profile_collection(context.scene)
     obj = _new_curve_from_geometry(document["geometry"], name, coll)
     obj["cpc_profile_id"] = f"profile-{uuid.uuid4()}"
-    obj["cpc_user_preset_id"] = str(document.get("id", "") or "")
-    obj["cpc_user_preset_type"] = str(document.get("profile_type", profile_presets.PROFILE_TYPE_STATIC))
+    _remember_library_metadata(obj, document)
     obj["cpc_anchor_world"] = (0.0, 0.0, 0.0)
 
     placement = document.get("placement")

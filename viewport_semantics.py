@@ -98,6 +98,13 @@ def _basic_fields(obj):
 def _architectural_fields(selected, controller):
     component_id = str(controller.get("cpc_arch_component_id", ""))
     fields = []
+    from . import semantic_paths, placement_parameters
+    if component_id in semantic_paths.IDS:
+        params=architectural_components.controller_parameters(controller)
+        for desc in placement_parameters.architectural_parameters(component_id,params):
+            fields.append(_field(desc.field,desc.label,controller,"cpc_arch_"+desc.field,
+                          kind={"COUNT":"COUNT","SIGNED_LENGTH":"SIGNED_LENGTH","FACTOR":"FACTOR"}.get(desc.semantic,"LENGTH")))
+        return fields
 
     if component_id in _ARC_PACKED:
         mode = str(getattr(controller, "cpc_arch_arc_construction_mode", "ARC_DEPTH"))
@@ -159,6 +166,20 @@ def _architectural_fields(selected, controller):
             _field("arch_width", "Projection", controller, "cpc_arch_width"),
             _field("arch_height", "Height", controller, "cpc_arch_height"),
         ])
+        if getattr(controller, "cpc_arch_scotia_mode", "CLASSICAL") == "OPTICAL":
+            for point in ("p1", "p2"):
+                fields.extend([
+                    _field("scotia_"+point+"_x", point.upper()+" X", controller,
+                           "cpc_arch_scotia_"+point+"_x", kind="SIGNED_LENGTH"),
+                    _field("scotia_"+point+"_y", point.upper()+" Y", controller,
+                           "cpc_arch_scotia_"+point+"_y"),
+                ])
+            fields.extend([
+                _field("scotia_start_tension", "Start Tension", controller,
+                       "cpc_arch_scotia_start_tension", kind="FACTOR"),
+                _field("scotia_end_tension", "End Tension", controller,
+                       "cpc_arch_scotia_end_tension", kind="FACTOR"),
+            ])
 
     if component_id == 'CHAMFER':
         fields.extend([
@@ -250,6 +271,8 @@ def format_field_value(context, field, *, value=None):
     shown = field.value if value is None else float(value)
     if field.kind == "ANGLE":
         return f"{math.degrees(shown):.2f}°"
+    if field.kind == "COUNT":
+        return str(int(shown))
     if field.kind in {"FACTOR", "RESIZE_ACTION"}:
         return f"{shown:.3f}×"
     from . import interaction_units
@@ -271,6 +294,10 @@ def resolve_scrub_value(
     kind = str(field_kind or "")
     start = float(start_value)
     dx = float(total_dx)
+    if kind == "COUNT":
+        return max(1,round(start+dx*(.02 if shift else .15)))
+    if kind == "SIGNED_LENGTH":
+        return start + dx * max(abs(start), .001) * .01 * (.1 if shift else 1.0)
     if kind == "LENGTH":
         sensitivity = 0.01 * (0.1 if shift else 1.0)
         return max(start * math.exp(dx * sensitivity), 1.0e-6)
@@ -437,7 +464,7 @@ def apply_value(obj, field_id, value, context=None):
         change = "rotation" if field.field_id == "profile_rotation" else "uniform_scale"
         properties.set_profile_placement_state(settings, context, obj, **{change: value})
         return field
-    setattr(field.owner, field.prop_name, value)
+    setattr(field.owner, field.prop_name, int(round(value)) if field.kind=="COUNT" else value)
     return field
 
 
@@ -492,7 +519,21 @@ def capture_edit_state(obj, field_id):
             "value": field.value,
         }
 
-    if field.kind == "LENGTH":
+    if (field.field_id.startswith("scotia_") or field.field_id in {"arch_width","arch_height"}) and getattr(field.owner, "cpc_arch_scotia_mode", "") == "OPTICAL" and field.owner.get("cpc_arch_component_id") == "CLASSICAL_SCOTIA":
+        return {
+            "kind": "SCOTIA_VALUE",
+            "field_id": field.field_id,
+            "controller": field.owner,
+            "params": architectural_components.controller_parameters(field.owner),
+            "value": field.value,
+        }
+
+    from . import semantic_paths
+    if field.owner and field.owner.get("cpc_arch_component_id") in semantic_paths.IDS:
+        return {"kind":"PATH_VALUE","field_id":field.field_id,
+                "controller":field.owner,"params":architectural_components.controller_parameters(field.owner),
+                "value":field.value}
+    if field.kind in {"LENGTH", "SIGNED_LENGTH","COUNT"}:
         return {
             "kind": "DIRECT_VALUE",
             "field_id": field.field_id,
@@ -542,6 +583,37 @@ def apply_edit_value(obj, field_id, value, state, context=None):
             _set_neutral_scale(uniform_resize_scope(obj))
         return bool(applied)
 
+    if kind=="PATH_VALUE":
+        from . import semantic_paths
+        field=field_by_id(obj,field_id)
+        if field is None: raise ValueError("Path field no longer available")
+        value=float(value)
+        if not math.isfinite(value) or (field.kind!="SIGNED_LENGTH" and value<=0):
+            raise ValueError("Enter a finite value (positive for unsigned fields)")
+        key=field.prop_name.removeprefix("cpc_arch_")
+        params=dict(state["params"])
+        if key=="scotia_p2_y":
+            value=max(value,params["scotia_p1_y"]+max(params["height"]*1e-5,1e-9))
+        if key=="fillet_a": params["start_enabled"]=True
+        if key=="fillet_b":
+            params["end_enabled"]=True
+            params["equal_fillets"]=False
+        return architectural_components.apply_parameters(state["controller"],semantic_paths.edit(params,key,value),context)
+    if kind == "SCOTIA_VALUE":
+        field = field_by_id(obj, field_id)
+        if field is None:
+            raise ValueError("Scotia field no longer available")
+        params = dict(state["params"])
+        key = field.prop_name.removeprefix("cpc_arch_")
+        value = float(value)
+        if not math.isfinite(value):
+            raise ValueError("Enter a finite value")
+        if field.kind in {"LENGTH","FACTOR"} and value <= 0:
+            raise ValueError("Value must be positive")
+        if key == "scotia_p2_y":
+            value = max(value, params["scotia_p1_y"] + max(params["height"]*1e-5,1e-9))
+        params[key] = value
+        return architectural_components.apply_parameters(state["controller"],params,context)
     if kind in {"COMPONENT_ROTATION", "DIRECT_VALUE"}:
         apply_value(obj, field_id, value, context)
         return True
@@ -587,6 +659,8 @@ def restore_edit_state(obj, field_id, state, context=None):
             _set_neutral_scale(uniform_resize_scope(obj))
         return bool(restored)
 
+    if kind in {"SCOTIA_VALUE","PATH_VALUE"}:
+        return architectural_components.apply_parameters(state["controller"],state["params"],context)
     if kind in {"COMPONENT_ROTATION", "DIRECT_VALUE"}:
         apply_value(obj, field_id, state["value"], context)
         return True
@@ -609,13 +683,26 @@ def restore_edit_state(obj, field_id, state, context=None):
 def shortcut_fields(obj, key):
     key = str(key or "").upper()
     fields = fields_for(obj)
+    from . import semantic_paths,placement_parameters
+    controller=architectural_components.controller_for(obj) if obj and obj.get("cpc_arch_instance_id") else None
+    if controller and controller.get("cpc_arch_component_id") in semantic_paths.IDS:
+        descriptors=placement_parameters.by_hotkey_all(placement_parameters.architectural_parameters(
+            controller.get("cpc_arch_component_id"),architectural_components.controller_parameters(controller)),key)
+        return tuple(f for desc in descriptors for f in fields if f.field_id==desc.field and f.editable)
     preferred = {
-        'L': ("length",),
+        'L': ("length", "scotia_start_tension"),
+        'T': ("scotia_end_tension",),
         'W': ("chord", "arch_chord", "width", "arch_width", "nose_chord", "nose_width", "tread1"),
         'H': ("height", "arch_height", "fascia", "cove_height", "rise1"),
-        'D': ("depth", "arch_depth", "nose_depth", "cove_depth"),
-        'F': ("fillet", "fillet_a", "cove_chord", "cove_width"),
+        'D': ("depth", "arch_depth", "nose_depth", "cove_depth", "scotia_p1_x"),
+        'F': ("fascia", "fillet", "fillet_a", "cove_chord", "cove_width", "scotia_p1_y"),
+        'J': ("scotia_p2_x", "fillet_b"),
+        'K': ("scotia_p2_y",),
     }.get(key, ())
+    if key == "J" and any(f.field_id == "fascia" for f in fields):
+        preferred = ("fillet",)
+    if key == "F" and any(f.field_id == "fascia" for f in fields):
+        preferred = ("fascia",)
     result = []
     for field_id in preferred:
         for field in fields:

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import math
 from typing import Dict, Sequence, Tuple
 
-from . import compound_geometry
+from . import compound_geometry, scotia_geometry, semantic_paths
 
 Point2 = Tuple[float, float]
 
@@ -731,6 +731,21 @@ PRIMITIVE_LABELS = {
 }
 
 
+def make_optical_scotia(width, height, options=None):
+    height = max(float(height), 1e-6)
+    width = max(float(width), 0.0)
+    params, raw, _knots = scotia_geometry.solve(height, width, options)
+    return _geometry(
+        "CLASSICAL_SCOTIA", "Compound Optical Scotia",
+        tuple(CubicSegment(*span) for span in raw),
+        start_join="SMOOTH", end_join="SMOOTH",
+        parameters=dict(params, width=width, height=height, shape_mode="CIRCLE",
+                        arc_construction_mode="ARC_DEPTH",
+                        scotia_warning=scotia_geometry.shape_warning(raw, height)),
+        construction="SCOTIA_OPTICAL_C2",
+    )
+
+
 def generate(
     primitive_id: str,
     *,
@@ -743,7 +758,15 @@ def generate(
     convex_fullness: float = 1.0,
     arc_construction_mode: str = "FULLNESS",
     arc_depth: float | None = None,
+    scotia_options=None,
 ) -> PrimitiveGeometry:
+    if primitive_id == "SEMANTIC_PATH":
+        options=dict(scotia_options or {})
+        options.update(width=width,height=height,shape_mode=shape_mode,bias=bias,
+                       fullness=fullness,concave_fullness=concave_fullness,convex_fullness=convex_fullness,
+                       arc_construction_mode=arc_construction_mode,
+                       arc_depth=arc_depth if arc_depth is not None else default_arc_depth(width))
+        return semantic_paths.generate(options.get("path_kind"),options)
     if primitive_id == "LINE":
         return make_line(width)
     if primitive_id == "OVOLO":
@@ -763,6 +786,8 @@ def generate(
             arc_construction_mode, arc_depth,
         )
     if primitive_id == "CLASSICAL_SCOTIA":
+        if (scotia_options or {}).get("scotia_mode") == "OPTICAL":
+            return make_optical_scotia(width, height, scotia_options)
         return make_classical_scotia(
             width, height, fullness, concave_fullness, convex_fullness,
             arc_construction_mode,

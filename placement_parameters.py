@@ -19,7 +19,7 @@ class PlacementParameter:
     chord_field: str = ""
 
 
-HOTKEY_ORDER = ("L", "W", "H", "D", "F")
+HOTKEY_ORDER = ("L", "W", "H", "D", "F", "J", "K", "T", "N")
 
 
 def _ordered(items: Sequence[PlacementParameter]):
@@ -59,30 +59,80 @@ def basic_parameters(primitive_id: str, *, arc_mode="ARC_DEPTH", shape_mode="CIR
 
 
 def architectural_parameters(component_id: str, values: Mapping | None = None):
+    from . import semantic_paths
+    component_id = str(component_id or "").upper()
+    values = dict(values or {})
+    if component_id in semantic_paths.EXTENSION_IDS:
+        original=semantic_paths.WRAPPED.get(component_id,component_id)
+        if original=="LINE":
+            core=basic_parameters("LINE")
+        else:
+            core=_architectural_core_parameters(original,values)
+        core=tuple(x for x in core if x.field not in {"fillet_a","fillet_b"})
+        extensions=(PlacementParameter("F","fillet_a","Both Fillets" if values.get("equal_fillets",True) else "Start Fillet","MEMBER_SIZE"),
+                    PlacementParameter("J","fillet_b","End Fillet","MEMBER_SIZE"))
+        # F/J always enter extensions first; the existing cycle gesture
+        # reaches conflicting core fields without removing their shortcuts.
+        return _ordered((*extensions,*core))
+    return _architectural_core_parameters(component_id,values)
+
+
+def _architectural_core_parameters(component_id: str, values: Mapping | None = None):
     component_id = str(component_id or "").upper()
     values = dict(values or {})
     arc_mode = str(values.get("arc_construction_mode", "ARC_DEPTH") or "ARC_DEPTH").upper()
 
+    if component_id == "STEP_PROFILE":
+        return (
+            PlacementParameter("W","step_tread","Tread","MEMBER_SIZE"),
+            PlacementParameter("H","step_rise","Rise","MEMBER_SIZE"),
+            PlacementParameter("N","step_count","Step Count","COUNT"),
+            PlacementParameter("K","step_index","Edit Step","COUNT"),
+            PlacementParameter("D","nose_projection","Nose Projection","MEMBER_SIZE"),
+            PlacementParameter("F","nose_depth","Nose Depth","MEMBER_SIZE"),
+        )
+    if component_id == "QUIRK_BEAD":
+        core = (
+            PlacementParameter("W","width","Bead Chord","WIDTH_OR_CHORD"),
+            PlacementParameter("D","arc_depth","Bead Projection","ARC_DEPTH"),
+        )
+        if values.get("equal_quirks",False):
+            return core + (
+                PlacementParameter("F","quirk_start_width","Quirk Width (Equal)","MEMBER_SIZE"),
+                PlacementParameter("J","quirk_start_depth","Quirk Depth (Equal)","MEMBER_SIZE"),
+            )
+        return core + (
+            PlacementParameter("F","quirk_start_width","Start Quirk Width","MEMBER_SIZE"),
+            PlacementParameter("J","quirk_start_depth","Start Quirk Depth","MEMBER_SIZE"),
+            PlacementParameter("H","quirk_end_width","End Quirk Width","MEMBER_SIZE"),
+            PlacementParameter("T","quirk_end_depth","End Quirk Depth","MEMBER_SIZE"),
+        )
+    if component_id == "TORUS_PROFILE":
+        component_id="OVOLO_PROFILE"
     fillet = PlacementParameter("F", "fillet_a", "Fillet", "MEMBER_SIZE")
+    fillets = (
+        PlacementParameter("F", "fillet_a", "Both Fillets" if values.get("equal_fillets", True) else "Start Fillet", "MEMBER_SIZE"),
+        PlacementParameter("J", "fillet_b", "End Fillet", "MEMBER_SIZE"),
+    )
 
-    if component_id in {"OVOLO_FILLETS", "CAVETTO_FILLETS"}:
+    if component_id in {"OVOLO_FILLETS", "CAVETTO_FILLETS","OVOLO_PROFILE","CAVETTO_PROFILE"}:
         if arc_mode == "ARC_DEPTH":
             return (
                 PlacementParameter("W", "width", "Chord", "WIDTH_OR_CHORD"),
                 PlacementParameter("D", "arc_depth", "Arc Depth", "ARC_DEPTH"),
-                fillet,
+                *fillets,
             )
         return (
             PlacementParameter("W", "width", "Width", "WIDTH_OR_CHORD"),
             PlacementParameter("H", "height", "Height", "HEIGHT_OR_RISE"),
-            fillet,
+            *fillets,
         )
 
-    if component_id in {"CYMA_RECTA_FILLETS", "CYMA_REVERSA_FILLETS"}:
+    if component_id in {"CYMA_RECTA_FILLETS", "CYMA_REVERSA_FILLETS","CYMA_RECTA_PROFILE","CYMA_REVERSA_PROFILE"}:
         items = [
             PlacementParameter("W", "width", "Width", "WIDTH_OR_CHORD"),
             PlacementParameter("H", "height", "Height", "HEIGHT_OR_RISE"),
-            fillet,
+            *fillets,
         ]
         if arc_mode == "ARC_DEPTH":
             items.append(PlacementParameter("D", "arc_depth", "Primary Arc Depth", "ARC_DEPTH"))
@@ -92,7 +142,8 @@ def architectural_parameters(component_id: str, values: Mapping | None = None):
         items = [
             PlacementParameter("W", "width", "Chord" if arc_mode == "ARC_DEPTH" else "Curve Width", "WIDTH_OR_CHORD"),
             PlacementParameter("H", "fascia", "Fascia", "HEIGHT_OR_RISE"),
-            PlacementParameter("F", "fillet_a", "Fillet", "MEMBER_SIZE"),
+            PlacementParameter("F", "fascia", "Start Fascia", "MEMBER_SIZE"),
+            PlacementParameter("J", "fillet_a", "End Fillet", "MEMBER_SIZE"),
         ]
         if arc_mode == "ARC_DEPTH":
             items.append(PlacementParameter("D", "arc_depth", "Arc Depth", "ARC_DEPTH"))
@@ -125,12 +176,20 @@ def architectural_parameters(component_id: str, values: Mapping | None = None):
         )
 
     if component_id == "CLASSICAL_SCOTIA":
-        # Projection + Height uniquely derive the two circular quarter-radii.
-        # Fullness mode preserves the same endpoints/tangent framework.
-        return (
+        items = [
             PlacementParameter("W", "width", "Projection", "WIDTH_OR_CHORD"),
             PlacementParameter("H", "height", "Height", "HEIGHT_OR_RISE"),
-        )
+        ]
+        if values.get("scotia_mode") == "OPTICAL":
+            items.extend((
+                PlacementParameter("D", "scotia_p1_x", "P1 X", "SIGNED_LENGTH"),
+                PlacementParameter("J", "scotia_p2_x", "P2 X", "SIGNED_LENGTH"),
+                PlacementParameter("F", "scotia_p1_y", "P1 Y", "POINT_Y"),
+                PlacementParameter("K", "scotia_p2_y", "P2 Y", "POINT_Y"),
+                PlacementParameter("L", "scotia_start_tension", "Start Tension", "FACTOR"),
+                PlacementParameter("T", "scotia_end_tension", "End Tension", "FACTOR"),
+            ))
+        return _ordered(items)
 
     if component_id == "CHAMFER":
         return (

@@ -5,7 +5,7 @@ import uuid
 import bpy
 from mathutils import Matrix, Vector
 
-from . import architectural_recipes, constructed_shapes, junctions, library, primitives
+from . import architectural_recipes, constructed_shapes, junctions, library, primitives, scotia_geometry, semantic_paths
 
 
 def scene_parameters(settings, component_id=None):
@@ -17,6 +17,7 @@ def scene_parameters(settings, component_id=None):
         )
     return architectural_recipes.normalize_parameters(component_id, {
         "width": settings.arch_width,
+        "shape_mode": settings.arch_shape_mode,
         "height": settings.arch_height,
         "fullness": settings.arch_fullness,
         "arc_construction_mode": settings.arch_arc_construction_mode,
@@ -28,6 +29,10 @@ def scene_parameters(settings, component_id=None):
         "fillet_a": settings.arch_fillet_a,
         "fillet_b": settings.arch_fillet_b,
         "equal_fillets": settings.arch_equal_fillets,
+        "start_direction": settings.arch_start_direction,
+        "end_direction": settings.arch_end_direction,
+        "start_angle": settings.arch_start_angle,
+        "end_angle": settings.arch_end_angle,
         "fascia": settings.arch_fascia,
         "secondary_width": settings.arch_secondary_width,
         "secondary_height": settings.arch_secondary_height,
@@ -37,6 +42,7 @@ def scene_parameters(settings, component_id=None):
         "tread2": settings.arch_tread2,
         "rise2": settings.arch_rise2,
         "equal_steps": settings.arch_equal_steps,
+        **{key:getattr(settings, "arch_"+key) for key in scotia_geometry.OPTION_KEYS+semantic_paths.KEYS},
     })
 
 
@@ -111,6 +117,7 @@ def refresh_preview(proxy, parts, component_id, params):
             convex_fullness=float(p.get("convex_fullness", 1.0)),
             arc_construction_mode=str(p.get("arc_construction_mode", "FULLNESS")),
             arc_depth=float(p.get("arc_depth", 0.01)),
+            scotia_options=p,
             preserve_anchor=False,
             propagate_connected=False,
         )
@@ -149,6 +156,7 @@ def create_preview(context, component_id, params):
             convex_fullness=float(p.get("convex_fullness", 1.0)),
             arc_construction_mode=str(p.get("arc_construction_mode", "FULLNESS")),
             arc_depth=float(p.get("arc_depth", 0.01)),
+            scotia_options=p,
         )
         library.relink_object(obj, coll)
         obj.name = f"CPC_{label.replace(' ', '_').replace('/', '_')}_{index + 1:02d}"
@@ -205,6 +213,7 @@ def instance_parts(obj_or_instance):
 def _params_from_controller(controller):
     return architectural_recipes.normalize_parameters(str(controller.get("cpc_arch_component_id", "")), {
         "width": controller.cpc_arch_width,
+        "shape_mode": controller.cpc_arch_shape_mode,
         "height": controller.cpc_arch_height,
         "fullness": controller.cpc_arch_fullness,
         "arc_construction_mode": controller.cpc_arch_arc_construction_mode,
@@ -215,6 +224,10 @@ def _params_from_controller(controller):
         "fillet_a": controller.cpc_arch_fillet_a,
         "fillet_b": controller.cpc_arch_fillet_b,
         "equal_fillets": controller.cpc_arch_equal_fillets,
+        "start_direction": controller.cpc_arch_start_direction,
+        "end_direction": controller.cpc_arch_end_direction,
+        "start_angle": controller.cpc_arch_start_angle,
+        "end_angle": controller.cpc_arch_end_angle,
         "fascia": controller.cpc_arch_fascia,
         "secondary_width": controller.cpc_arch_secondary_width,
         "secondary_arc_depth": controller.cpc_arch_secondary_arc_depth,
@@ -225,6 +238,7 @@ def _params_from_controller(controller):
         "tread2": controller.cpc_arch_tread2,
         "rise2": controller.cpc_arch_rise2,
         "equal_steps": controller.cpc_arch_equal_steps,
+        **{key:getattr(controller, "cpc_arch_"+key) for key in scotia_geometry.OPTION_KEYS+semantic_paths.KEYS},
     })
 
 
@@ -250,6 +264,10 @@ def _set_controller_rna(controller, params):
         controller.cpc_arch_fillet_a = float(params["fillet_a"])
         controller.cpc_arch_fillet_b = float(params["fillet_b"])
         controller.cpc_arch_equal_fillets = bool(params["equal_fillets"])
+        controller.cpc_arch_start_direction = str(params.get("start_direction", "TANGENT"))
+        controller.cpc_arch_end_direction = str(params.get("end_direction", "TANGENT"))
+        controller.cpc_arch_start_angle = float(params.get("start_angle", 0.0))
+        controller.cpc_arch_end_angle = float(params.get("end_angle", 0.0))
         controller.cpc_arch_fascia = float(params["fascia"])
         controller.cpc_arch_secondary_width = float(params["secondary_width"])
         controller.cpc_arch_secondary_arc_depth = float(params.get("secondary_arc_depth", 0.0041421356))
@@ -260,6 +278,13 @@ def _set_controller_rna(controller, params):
         controller.cpc_arch_tread2 = float(params["tread2"])
         controller.cpc_arch_rise2 = float(params["rise2"])
         controller.cpc_arch_equal_steps = bool(params["equal_steps"])
+        if "path_kind" in params:
+            controller.cpc_arch_shape_mode = str(params.get("shape_mode","ELLIPSE"))
+            for key in semantic_paths.KEYS:
+                setattr(controller,"cpc_arch_"+key,params[key])
+        if "scotia_mode" in params:
+            for key in scotia_geometry.OPTION_KEYS:
+                setattr(controller, "cpc_arch_"+key, params[key])
     finally:
         controller["_cpc_arch_initializing"] = False
 
@@ -368,8 +393,8 @@ def _rotate_recipe_line(obj, angle, anchor_index, *, tolerance, maintain, instan
     )
 
 
-def _update_constructed_geometry(parts, old_layout, new_layout, *, anchor_index, tolerance, maintain, instance_id):
-    """Regenerate canonical local-point line chains while preserving user offsets."""
+def _update_constructed_geometry(parts, old_layout, new_layout, *, anchor_index, tolerance, maintain, instance_id, directional=False):
+    """Regenerate canonical local-point chains while preserving user offsets."""
     indices = range(len(parts)) if anchor_index == 0 else range(len(parts) - 1, -1, -1)
     for index in indices:
         obj = parts[index]
@@ -383,13 +408,14 @@ def _update_constructed_geometry(parts, old_layout, new_layout, *, anchor_index,
             obj,
             width=float(p.get("width", 0.05)),
             height=float(p.get("height", 0.05)),
-            shape_mode="CIRCLE",
-            bias=0.5,
-            fullness=1.0,
-            concave_fullness=1.0,
-            convex_fullness=1.0,
-            arc_construction_mode="FULLNESS",
-            arc_depth=0.01,
+            shape_mode=str(p.get("shape_mode", "CIRCLE")),
+            bias=float(p.get("bias", 0.5)),
+            fullness=float(p.get("fullness", 1.0)),
+            concave_fullness=float(p.get("concave_fullness", 1.0)),
+            convex_fullness=float(p.get("convex_fullness", 1.0)),
+            arc_construction_mode=str(p.get("arc_construction_mode", "FULLNESS")),
+            arc_depth=float(p.get("arc_depth", 0.01)),
+            scotia_options=p,
             preserve_anchor=True,
             propagate_connected=False,
             anchor_index_override=anchor_index,
@@ -406,7 +432,15 @@ def _update_constructed_geometry(parts, old_layout, new_layout, *, anchor_index,
         # Base angle comes only from canonical local points. User
         # cpc_part_rotation is deliberately untouched and remains an additive
         # semantic offset on top of this regenerated base orientation.
-        delta_turn = _recipe_turn_delta(old_layout, new_layout, index, anchor_index)
+        if directional:
+            delta_turn = architectural_recipes.directional_turn_delta(
+                old_layout, new_layout, index, anchor_index)
+            # Reflection changes the sign of a local XY rotation in world XY.
+            m = obj.matrix_world
+            if m[0][0]*m[1][1]-m[0][1]*m[1][0] < 0:
+                delta_turn = -delta_turn
+        else:
+            delta_turn = _recipe_turn_delta(old_layout, new_layout, index, anchor_index)
         _rotate_recipe_line(
             obj, delta_turn, anchor_index,
             tolerance=tolerance, maintain=maintain, instance_id=instance_id,
@@ -470,6 +504,8 @@ def update_instance(controller, context=None):
                 focus_world_before = library.object_endpoint_world(focus_obj, focus_anchor).copy()
 
         group_anchor = 1 if int(controller.get("cpc_arch_anchor_index", 0)) else 0
+        if component_id in semantic_paths.IDS and focus_obj is not None:
+            group_anchor=focus_anchor
         ordered_pairs = list(zip(parts, recipe))
         if group_anchor:
             ordered_pairs.reverse()
@@ -497,13 +533,19 @@ def update_instance(controller, context=None):
         # path. Constructed Shapes additionally update recipe-derived LINE base
         # orientations from canonical local points; no +/-90/180 constants are
         # authoritative.
-        if architectural_recipes.component_group(component_id) == "CONSTRUCTED":
+        directional = component_id in architectural_recipes.DIRECTIONAL_COMPONENTS and component_id not in semantic_paths.IDS and any(
+            value.get(key, "TANGENT") != "TANGENT"
+            for value in (params, previous_params)
+            for key in ("start_direction", "end_direction")
+        )
+        if architectural_recipes.component_group(component_id) == "CONSTRUCTED" or directional:
             _update_constructed_geometry(
                 parts, previous_recipe, recipe,
                 anchor_index=group_anchor,
                 tolerance=tolerance,
                 maintain=maintain,
                 instance_id=instance_id,
+                directional=directional,
             )
         else:
             # Regenerate in construction direction. Endpoint-junction propagation
@@ -523,6 +565,7 @@ def update_instance(controller, context=None):
                     convex_fullness=float(p.get("convex_fullness", 1.0)),
                     arc_construction_mode=str(p.get("arc_construction_mode", "FULLNESS")),
                     arc_depth=float(p.get("arc_depth", 0.01)),
+                    scotia_options=p,
                     preserve_anchor=True,
                     propagate_connected=False,
                     anchor_index_override=group_anchor,

@@ -11,13 +11,16 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 import re
 import uuid
 from typing import Iterable, Mapping
 
 
 PRESET_FORMAT = "CPC_PROFILE"
-PRESET_FORMAT_VERSION = 1
+PRESET_FORMAT_VERSION = 2
+SUPPORTED_PRESET_FORMATS = (1,2)
+CURRENT_RECIPE_SCHEMA = 13
 PROFILE_TYPE_PARAMETRIC = "PARAMETRIC"
 PROFILE_TYPE_STATIC = "STATIC"
 MIN_PARAMETRIC_RECIPE_SCHEMA = 11
@@ -125,6 +128,128 @@ def remap_recipe_identities(records: Iterable[Mapping]) -> list[dict]:
     return source_records
 
 
+def migrate_recipe_records(records, schema_version):
+    """Lossless in-memory adapter for schemas 11/12. No source writeback."""
+    version=int(schema_version)
+    if not MIN_PARAMETRIC_RECIPE_SCHEMA<=version<=CURRENT_RECIPE_SCHEMA:
+        raise PresetFormatError(f"Unsupported recipe schema {version}; supported 11–13")
+    if not isinstance(records,list):
+        raise PresetFormatError("Recipe records must be a list")
+    result=copy.deepcopy(records)
+    seen=set()
+    for record in result:
+        if not isinstance(record,dict):
+            raise PresetFormatError("Invalid recipe record")
+        typ=str(record.get("component_type") or ("CUSTOM_BEZIER" if record.get("custom_bezier") else "PARAMETRIC")).upper()
+        if typ not in ("PARAMETRIC","CUSTOM_BEZIER"):
+            raise PresetFormatError("Unknown component type: "+typ)
+        record["component_type"]=typ
+        record.setdefault("geometry_authority","NATIVE_BEZIER" if typ=="CUSTOM_BEZIER" else "SEMANTIC")
+        record.setdefault("endpoint_roles",{"start":"START","end":"END"})
+        record.setdefault("traversal","START_TO_END")
+        record.setdefault("local_origin","COMPONENT_FRAME")
+        ident=str(record.get("id","") or "").strip()
+        if not ident:
+            if version==CURRENT_RECIPE_SCHEMA:
+                raise PresetFormatError("Current recipe missing component ID")
+            ident=_new_component_id()
+            record["id"]=ident
+        if ident in seen: raise PresetFormatError("Duplicate component ID: "+ident)
+        seen.add(ident)
+        matrix=record.get("matrix_profile")
+        if not isinstance(matrix,(list,tuple)) or len(matrix)!=4 or any(not isinstance(row,(list,tuple)) or len(row)!=4 for row in matrix):
+            raise PresetFormatError("Invalid component matrix")
+        if not all(math.isfinite(float(x)) for row in matrix for x in row):
+            raise PresetFormatError("Non-finite component matrix")
+        record.setdefault("anchor_index",0)
+        record.setdefault("sequence",0)
+        record.setdefault("part_rotation",0.)
+        if typ=="PARAMETRIC":
+            if not record.get("primitive_id"): raise PresetFormatError("Missing primitive ID")
+            if record.get("parameters") is not None and not isinstance(record["parameters"],dict):
+                raise PresetFormatError("Invalid semantic parameters")
+            if record.get("primitive_id")=="SEMANTIC_PATH":
+                params=record.get("parameters",{})
+                if not params.get("path_kind"):
+                    raise PresetFormatError("Missing semantic path kind")
+                arch=record.get("architectural_component")
+                if isinstance(arch,dict):
+                    # One authority for new single-path generators. Old packed
+                    # multi-member recipes keep their independent child data.
+                    arch.pop("parameters",None)
+                    arch["parameter_source"]="COMPONENT"
+        else:
+            custom=record.get("custom_bezier")
+            if not isinstance(custom,dict) or custom.get("spline_type")!="BEZIER" or custom.get("cyclic",False) or int(custom.get("version",1))!=1:
+                raise PresetFormatError("Unsupported native Bezier payload")
+            points=custom.get("points")
+            if not isinstance(points,list) or len(points)<2:
+                raise PresetFormatError("Invalid native Bezier points")
+            for point in points:
+                for key in ("co","handle_left","handle_right"):
+                    vec=point.get(key)
+                    if not isinstance(vec,(list,tuple)) or len(vec)!=3 or not all(math.isfinite(float(x)) for x in vec):
+                        raise PresetFormatError("Invalid native Bezier coordinate")
+                for key in ("handle_left_type","handle_right_type"):
+                    if point.get(key,"FREE") not in {"FREE","VECTOR","ALIGNED","AUTO"}:
+                        raise PresetFormatError("Invalid native Bezier handle type")
+    return result
+
+
+def preset_provenance(document):
+    """Optional metadata, independent of the recipe and geometry schema."""
+    raw = document.get("provenance")
+    raw = raw if isinstance(raw, Mapping) else {}
+    try:
+        revision = max(1, int(raw.get("revision", 1)))
+    except (ValueError, TypeError, OverflowError):
+        revision = 1
+    return {"revision": revision, "derived_from": str(raw.get("derived_from") or "").strip()}
+
+
+def library_metadata_snapshot(document):
+    """Small self-contained snapshot; never carry a path or geometry dependency."""
+    classification = document.get("classification")
+    classification = classification if isinstance(classification, Mapping) else {}
+    source = document.get("source")
+    source = source if isinstance(source, Mapping) else {}
+    tags = classification.get("tags", [])
+    if isinstance(tags, str):
+        tags = [tag.strip() for tag in tags.replace(";", ",").split(",") if tag.strip()]
+    elif not isinstance(tags, (list, tuple)):
+        tags = []
+    return {
+        "preset_id": str(document.get("id") or "").strip(),
+        "name": str(document.get("name") or ""),
+        "description": str(document.get("description") or ""),
+        "category": str(classification.get("category") or ""),
+        "tags": [str(tag) for tag in tags],
+        **{"source_"+key: str(source.get(key) or "") for key in ("collection","reference","url","license")},
+        **preset_provenance(document),
+        "digest": stable_digest(document),
+    }
+
+
+def next_preset_identity(snapshot=None, *, overwrite_document=None):
+    """Return a new identity and provenance, or retain an explicitly replaced ID."""
+    snapshot = snapshot if isinstance(snapshot, Mapping) else {}
+    if overwrite_document is not None:
+        identity = str(overwrite_document.get("id") or "").strip()
+        if not identity or identity != str(snapshot.get("preset_id") or "").strip():
+            raise PresetFormatError("Overwrite source identity does not match")
+        previous = preset_provenance(overwrite_document)
+        provenance = {"revision": previous["revision"]+1}
+        if previous["derived_from"]:
+            provenance["derived_from"] = previous["derived_from"]
+        return identity, provenance
+    identity = str(snapshot.get("preset_id") or "").strip()
+    provenance = {"revision": 1}
+    if identity:
+        previous = preset_provenance({"provenance":snapshot})
+        provenance = {"revision": previous["revision"]+1, "derived_from":identity}
+    return new_preset_id(), provenance
+
+
 def validate_preset_document(data: Mapping) -> dict:
     if not isinstance(data, Mapping):
         raise PresetFormatError("Preset root must be a JSON object")
@@ -132,7 +257,7 @@ def validate_preset_document(data: Mapping) -> dict:
     if result.get("format") != PRESET_FORMAT:
         raise PresetFormatError("Not a Curve Profile Creator preset")
     version = int(result.get("format_version", 0))
-    if version != PRESET_FORMAT_VERSION:
+    if version not in SUPPORTED_PRESET_FORMATS:
         raise PresetFormatError(f"Unsupported CPC preset format version {version}")
     profile_type = str(result.get("profile_type", "") or "").upper()
     if profile_type not in {PROFILE_TYPE_PARAMETRIC, PROFILE_TYPE_STATIC}:
@@ -144,10 +269,7 @@ def validate_preset_document(data: Mapping) -> dict:
         if not isinstance(recipe, Mapping) or not isinstance(recipe.get("records"), list):
             raise PresetFormatError("PARAMETRIC preset has no reusable CPC recipe")
         schema_version = int(recipe.get("schema_version", 0))
-        if schema_version < MIN_PARAMETRIC_RECIPE_SCHEMA:
-            raise PresetFormatError(
-                f"PARAMETRIC preset recipe schema {schema_version} predates the 0.4.0 baseline"
-            )
+        migrate_recipe_records(recipe["records"],schema_version)
         for record in recipe["records"]:
             if not isinstance(record, Mapping):
                 raise PresetFormatError("PARAMETRIC recipe record must be a JSON object")

@@ -1,6 +1,10 @@
-# Curve Profile Creator — 0.4.7 Development
+# Curve Profile Creator — Development Roadmap
 
 ## Roadmap
+
+### 0.5.0 — G6 feature freeze
+
+Point 07 implemented and maintainer-tested in Blender 5.3: native cross-section resolution and separate optimized copies with global quality and component overrides. UV behaviour confirmed in production use. G5 (`2c9bf70`) and G6 (`f165044`) remain frozen feature checkpoints; schema 13 and preset v2 are retained. Only packaging and release validation remain for 0.5.0. JIT, assemblies, measurement and library packaging remain future development.
 
 ### Stable baseline — 0.4.4
 
@@ -20,7 +24,7 @@ The validated architectural rule remains:
 
 > CPC owns the connections. Blender owns the freeform curve.
 
-### Current validated development baseline — 0.4.7 Custom Bézier Creation
+### Historical validated milestone — 0.4.7 Custom Bézier Creation
 
 0.4.7 adds a CPC-native entry point for creating the same validated `CUSTOM_BEZIER` representation without requiring the user to manually create and position a Blender curve first.
 
