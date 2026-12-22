@@ -33,6 +33,21 @@ group endpoint.
   anchor to the cursor.
 - Fine positioning: use Blender G, axis constraints and typed distances, or
   CPC Rotate/Size and semantic controls on supported parts. Keep changes in XY.
+  Native movement and existing CPC Rotation/Size gestures are not new
+  transform algorithms in 0.5.1. The new cursor operation aligns the selected
+  endpoint rather than the object's origin. The new reflection-aware size
+  changes preserve the reflected handedness during subsequent edits.
+- **Fillet Angle**: during placement, F enters Start Length and F again enters
+  Start Angle; J analogously enters End Length then End Angle. If the component
+  also has a core F/J dimension, another press cycles to it. Mouse movement
+  changes the active dimension, Shift reduces sensitivity, and typing a signed
+  number in degrees then Enter accepts the angle. The initial angle is derived
+  from the actual cardinal/tangent or custom direction. Editing switches just
+  that end to Custom and enables it if needed; equal-length coupling is
+  unchanged. Select an existing part and press E to click/drag an Angle field
+  or use the same F/J cycle and typed degrees. Escape cancels the active edit.
+  Angles are outward from the core in the canonical local recipe frame, not
+  world rotations. Start/End Direction and Angle also remain in Manual Edit.
 
 ## Implementation
 
@@ -48,7 +63,8 @@ Run from a complete source checkout:
 - `blender -b --factory-startup --python-exit-code 1 --python tests/g7_assembly_integration.py`
 - `python tools/build_release.py --blender <path-to-blender>`
 
-The initial candidate passes the existing 61 unit tests and 10 assembly tests
+The revised candidate passes the existing 61 unit tests, 8 direct-control and
+directional-recipe tests, and 12 assembly/angle tests
 on the available Blender 4.3.2 background runtime, including mirror
 Commit/Reopen/Recommit and reflected packed parameter edits. The signed
 packed-turn regression fails with the old implementation and passes with the

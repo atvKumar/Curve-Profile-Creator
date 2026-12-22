@@ -103,7 +103,8 @@ def _architectural_fields(selected, controller):
         params=architectural_components.controller_parameters(controller)
         for desc in placement_parameters.architectural_parameters(component_id,params):
             fields.append(_field(desc.field,desc.label,controller,"cpc_arch_"+desc.field,
-                          kind={"COUNT":"COUNT","SIGNED_LENGTH":"SIGNED_LENGTH","FACTOR":"FACTOR"}.get(desc.semantic,"LENGTH")))
+                          kind={"COUNT":"COUNT","SIGNED_LENGTH":"SIGNED_LENGTH","FACTOR":"FACTOR","ANGLE":"ANGLE"}.get(desc.semantic,"LENGTH"),
+                          value_override=architectural_recipes.extension_angle(component_id,params,desc.field.removesuffix("_angle")) if desc.semantic=="ANGLE" else None))
         return fields
 
     if component_id in _ARC_PACKED:
@@ -210,6 +211,13 @@ def _architectural_fields(selected, controller):
                 _field("tread2", "Tread 2", controller, "cpc_arch_tread2"),
                 _field("rise2", "Rise 2", controller, "cpc_arch_rise2"),
             ])
+
+    if component_id in _FILLET_COMPONENTS | _FASCIA_PACKED:
+        params=architectural_components.controller_parameters(controller)
+        for side in ("start","end"):
+            key=side+"_angle"
+            fields.append(_field(key,side.title()+" Angle",controller,"cpc_arch_"+key,kind="ANGLE",
+                                 value_override=architectural_recipes.extension_angle(component_id,params,side)))
 
     # Avoid accidental duplicates when a component belongs to several families.
     seen = set()
@@ -464,6 +472,11 @@ def apply_value(obj, field_id, value, context=None):
         change = "rotation" if field.field_id == "profile_rotation" else "uniform_scale"
         properties.set_profile_placement_state(settings, context, obj, **{change: value})
         return field
+    if field.field_id in {"start_angle","end_angle"}:
+        params=architectural_components.controller_parameters(field.owner)
+        updated=architectural_recipes.edit_extension_angle(field.owner.get("cpc_arch_component_id"),params,field.field_id.removesuffix("_angle"),value)
+        architectural_components.apply_parameters(field.owner,updated,context)
+        return field
     setattr(field.owner, field.prop_name, int(round(value)) if field.kind=="COUNT" else value)
     return field
 
@@ -531,7 +544,7 @@ def capture_edit_state(obj, field_id):
         }
 
     from . import semantic_paths
-    if field.owner and field.owner.get("cpc_arch_component_id") in semantic_paths.IDS:
+    if field.owner and (field.owner.get("cpc_arch_component_id") in semantic_paths.IDS or field.field_id in {"start_angle","end_angle"}):
         return {"kind":"PATH_VALUE","field_id":field.field_id,
                 "controller":field.owner,"params":architectural_components.controller_parameters(field.owner),
                 "value":field.value}
@@ -590,10 +603,13 @@ def apply_edit_value(obj, field_id, value, state, context=None):
         field=field_by_id(obj,field_id)
         if field is None: raise ValueError("Path field no longer available")
         value=float(value)
-        if not math.isfinite(value) or (field.kind!="SIGNED_LENGTH" and value<=0):
+        if not math.isfinite(value) or (field.kind not in {"SIGNED_LENGTH","ANGLE"} and value<=0):
             raise ValueError("Enter a finite value (positive for unsigned fields)")
         key=field.prop_name.removeprefix("cpc_arch_")
         params=dict(state["params"])
+        if field.kind=="ANGLE":
+            params=architectural_recipes.edit_extension_angle(state["controller"].get("cpc_arch_component_id"),params,key.removesuffix("_angle"),value)
+            return architectural_components.apply_parameters(state["controller"],params,context)
         if key=="scotia_p2_y":
             value=max(value,params["scotia_p1_y"]+max(params["height"]*1e-5,1e-9))
         if key=="fillet_a": params["start_enabled"]=True
@@ -705,6 +721,8 @@ def shortcut_fields(obj, key):
         preferred = ("fillet",)
     if key == "F" and any(f.field_id == "fascia" for f in fields):
         preferred = ("fascia",)
+    if key in {"F","J"}:
+        preferred = (*preferred, "start_angle" if key=="F" else "end_angle")
     result = []
     for field_id in preferred:
         for field in fields:

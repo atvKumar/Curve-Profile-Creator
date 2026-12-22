@@ -60,7 +60,7 @@ FILLET_PAIR_COMPONENTS = frozenset({
     'OVOLO_FILLETS', 'CAVETTO_FILLETS', 'CYMA_RECTA_FILLETS', 'CYMA_REVERSA_FILLETS',
 }) | semantic_paths.EXTENSION_IDS
 # Cycle in angular order so each press turns the extension by a quarter turn,
-# followed by the geometry-derived tangent mode. Custom stays a panel option.
+# followed by the geometry-derived tangent mode. Custom angles are edited through the F/J semantic fields.
 DIRECTION_CYCLE = ("NEG_X", "POS_Y", "POS_X", "NEG_Y", "TANGENT")
 DIRECTION_LABELS = {"NEG_X": "-X", "POS_X": "+X", "POS_Y": "+Y",
                     "NEG_Y": "-Y", "TANGENT": "Tangent", "CUSTOM": "Custom"}
@@ -72,6 +72,41 @@ def cycle_extension_direction(current, reverse=False):
     except ValueError:
         return DIRECTION_CYCLE[-1 if reverse else 0]
     return DIRECTION_CYCLE[(index + (-1 if reverse else 1)) % len(DIRECTION_CYCLE)]
+
+
+def extension_angle(component_id, values, side):
+    """Effective outward angle in the canonical recipe frame, in radians."""
+    if side not in {"start", "end"} or component_id not in DIRECTIONAL_COMPONENTS:
+        raise ValueError("Choose an end of a directional component")
+    params = normalize_parameters(component_id, values)
+    direction = params[side + "_direction"]
+    if direction == "CUSTOM":
+        return params[side + "_angle"]
+    if direction != "TANGENT":
+        return {"NEG_X": math.pi, "POS_X": 0., "POS_Y": math.pi/2, "NEG_Y": -math.pi/2}[direction]
+    # Resolve the actual core tangent, including when an optional end is off.
+    if component_id in semantic_paths.EXTENSION_IDS:
+        params[side + "_enabled"] = True
+    parts = layout_recipe(component_id, params)
+    item = parts[0] if side == "start" else parts[-1]
+    tangent = item.geometry.start_tangent if side == "start" else item.geometry.end_tangent
+    tangent = _rotate(tangent, item.rotation)
+    return math.atan2(-tangent[1], -tangent[0]) if side == "start" else math.atan2(tangent[1], tangent[0])
+
+
+def edit_extension_angle(component_id, values, side, angle):
+    """Edit one outward direction without altering unrelated dimensions."""
+    if side not in {"start", "end"} or component_id not in DIRECTIONAL_COMPONENTS:
+        raise ValueError("Choose an end of a directional component")
+    angle = float(angle)
+    if not math.isfinite(angle):
+        raise ValueError("Enter a finite angle")
+    params = dict(values)
+    params[side + "_direction"] = "CUSTOM"
+    params[side + "_angle"] = angle
+    if component_id in semantic_paths.EXTENSION_IDS:
+        params[side + "_enabled"] = True
+    return params
 
 
 def extension_shortcut_lines(params, component_id):
@@ -89,7 +124,8 @@ def extension_shortcut_lines(params, component_id):
         lengths += " • U/I toggle ends"
         start += " on" if params.get("start_enabled") else " off"
         end += " on" if params.get("end_enabled") else " off"
-    return [lengths, f"G Start {start} • B End {end} • Shift reverse"]
+    return [lengths, f"G Start {start} • B End {end} • Shift reverse",
+            "F/J again: Start/End Angle"]
 
 
 ARCHITECTURAL_LABELS = {item[0]: item[1] for item in ARCHITECTURAL_COMPONENT_ITEMS}

@@ -109,8 +109,9 @@ def _draw_outer_extensions(layout,owner,prefix):
     for side in ("start","end"):
         box.prop(owner,prefix+side+"_direction",text=side.title()+" Direction")
         if getattr(owner,prefix+side+"_direction")=="CUSTOM":
-            box.prop(owner,prefix+side+"_angle",text="Angle")
+            box.prop(owner,prefix+side+"_angle",text=side.title()+" Angle")
     box.label(text="U/I Toggle • F/J Length • Q Equal")
+    box.label(text="F/J again: Start/End Angle")
     box.label(text="G/B Direction • Shift reverse")
 
 

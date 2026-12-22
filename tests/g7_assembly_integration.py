@@ -169,6 +169,61 @@ class Assembly(unittest.TestCase):
         self.assertEqual(self.settings.active_profile,profile)
         self.assertEqual(len(profile.data.splines),1)
 
+    def test_preview_fillet_angle_updates_real_curve_and_proxy(self):
+        from types import SimpleNamespace
+        from functools import partial
+        from importlib import import_module
+        operators=import_module(ROOT.name+".operators")
+        recipes=import_module(ROOT.name+".architectural_recipes")
+        op=operators.CPC_OT_PlaceArchitecturalComponent
+        params=recipes.normalize_parameters("LINE_PROFILE",{"width":1.,
+            "start_enabled":True,"end_enabled":True,"fillet_a":.2,
+            "fillet_b":.3,"equal_fillets":False,"start_direction":"NEG_X",
+            "end_direction":"POS_X"})
+        proxy,parts,local,_=architectural_components.create_preview(self.ctx,"LINE_PROFILE",params)
+        # Real preview objects; only isolated modal state replaces the window context.
+        state=SimpleNamespace(_component_id="LINE_PROFILE",_arch_params=params,
+            _obj=proxy,_parts=parts,_local_matrices=local,_dimension_mode="F",
+            _dimension_field="start_angle",_packed_dimension_baseline=dict(params),
+            _dimension_target=None)
+        for name in ("_placement_parameter_map","_placement_parameter_descriptor"):
+            setattr(state,name,partial(getattr(op,name),state))
+        self.assertAlmostEqual(op._get_placement_dimension(state,"F"),math.pi)
+        op._set_placement_dimension(state,self.ctx,"F",math.pi/2)
+        self.ctx.view_layer.update()
+        self.assertEqual(state._arch_params["start_direction"],"CUSTOM")
+        self.close(self.pt(proxy,0),(0,0,0))
+        self.close(self.pt(proxy,1),(1.3,-.2,0))
+        self.close(self.pt(parts[0],1),(1.3,-.2,0))
+
+    def test_custom_fillet_angles_available_after_placement_and_restore(self):
+        params={"width":1.,"start_enabled":True,"end_enabled":True,
+                "fillet_a":.2,"fillet_b":.3,"equal_fillets":False,
+                "start_direction":"NEG_X","end_direction":"POS_X"}
+        proxy,parts,_,_=architectural_components.create_preview(self.ctx,"LINE_PROFILE",params)
+        bpy.data.objects.remove(proxy,do_unlink=True)
+        a=parts[0]; a["cpc_preview"]=False; a["cpc_seq"]=1
+        a["cpc_build_session_id"]="g7-test"; a["cpc_anchor_index"]=0
+        architectural_components.initialise_instance(parts,"LINE_PROFILE",params)
+        self.ctx.view_layer.update(); self.select(a)
+        start=self.pt(a,0).copy()
+        self.assertIn("end_angle",[f.field_id for f in viewport_semantics.shortcut_fields(a,"J")])
+        field=viewport_semantics.field_by_id(a,"end_angle")
+        self.assertEqual(field.kind,"ANGLE")
+        self.assertAlmostEqual(field.value,0)
+        state=viewport_semantics.capture_edit_state(a,"end_angle")
+        self.assertTrue(viewport_semantics.apply_edit_value(a,"end_angle",-math.pi/2,state,self.ctx))
+        self.ctx.view_layer.update()
+        self.close(self.pt(a,0),start)
+        self.close(self.pt(a,1),start+Matrix.Translation((1.2,-.3,0)).translation)
+        self.assertEqual(a.cpc_arch_end_direction,"CUSTOM")
+        self.assertTrue(viewport_semantics.apply_edit_value(a,"end_angle",0,state,self.ctx))
+        self.ctx.view_layer.update()
+        self.close(self.pt(a,1),start+Matrix.Translation((1.5,0,0)).translation)
+        self.assertTrue(viewport_semantics.restore_edit_state(a,"end_angle",state,self.ctx))
+        self.assertEqual(a.cpc_arch_end_direction,"POS_X")
+        self.assertAlmostEqual(a.cpc_arch_fillet_b,.3)
+
     def test_packed_flip_remains_reflected_after_parameter_edit(self):
         proxy,parts,_,instance=architectural_components.create_preview(
             self.ctx,"V_GROOVE",{"width":1.,"height":.25})

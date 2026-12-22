@@ -59,9 +59,11 @@ def basic_parameters(primitive_id: str, *, arc_mode="ARC_DEPTH", shape_mode="CIR
 
 
 def architectural_parameters(component_id: str, values: Mapping | None = None):
-    from . import semantic_paths
+    from . import semantic_paths, architectural_recipes
     component_id = str(component_id or "").upper()
     values = dict(values or {})
+    angles = (PlacementParameter("F", "start_angle", "Start Angle", "ANGLE"),
+              PlacementParameter("J", "end_angle", "End Angle", "ANGLE"))
     if component_id in semantic_paths.EXTENSION_IDS:
         original=semantic_paths.WRAPPED.get(component_id,component_id)
         if original=="LINE":
@@ -73,8 +75,11 @@ def architectural_parameters(component_id: str, values: Mapping | None = None):
                     PlacementParameter("J","fillet_b","End Fillet","MEMBER_SIZE"))
         # F/J always enter extensions first; the existing cycle gesture
         # reaches conflicting core fields without removing their shortcuts.
-        return _ordered((*extensions,*core))
-    return _architectural_core_parameters(component_id,values)
+        return _ordered((*extensions,*angles,*core))
+    core = _architectural_core_parameters(component_id,values)
+    if component_id in architectural_recipes.DIRECTIONAL_COMPONENTS:
+        return _ordered((*core,*angles))
+    return core
 
 
 def _architectural_core_parameters(component_id: str, values: Mapping | None = None):

@@ -126,7 +126,7 @@ def _placement_overlay_lines(op, context):
             descriptor = op._placement_parameter_descriptor(dimension_mode)
             label = descriptor.label if descriptor else "Dimension"
             value = op._get_placement_dimension(dimension_mode)
-            shown = (str(int(value)) if descriptor and descriptor.semantic=="COUNT" else f"{value:.3f}×" if descriptor and descriptor.semantic=="FACTOR" else viewport_overlay.format_length(context, value))
+            shown = (str(int(value)) if descriptor and descriptor.semantic=="COUNT" else f"{math.degrees(value):.2f}°" if descriptor and descriptor.semantic=="ANGLE" else f"{value:.3f}×" if descriptor and descriptor.semantic=="FACTOR" else viewport_overlay.format_length(context, value))
             lines.append(f"{label}  {shown}")
             if descriptor and descriptor.semantic == "ARC_DEPTH":
                 radius = op._placement_arc_radius()
@@ -165,12 +165,12 @@ def _placement_overlay_lines(op, context):
         component_id = getattr(op, "_component_id", "")
         values = getattr(op, "_arch_params", None) or {}
         if component_id in semantic_paths.EXTENSION_IDS:
-            primary=tuple(item for item in params if item.field not in {"fillet_a","fillet_b"})
+            primary=tuple(item for item in params if item.field not in {"fillet_a","fillet_b","start_angle","end_angle"})
             shortcuts=placement_parameters.shortcut_text(primary)
             if shortcuts: lines.append(shortcuts+" • R Rotate")
             lines.extend(architectural_recipes.extension_shortcut_lines(values,component_id))
             if any(x.hotkey in {"F","J"} for x in primary):
-                lines.append("F/J first fillets • press again for core")
+                lines.append("F/J length → angle → core")
             if component_id in {"STEP_PROFILE","QUIRK_BEAD"}:
                 lines.append("Shift+Q Equal Steps/Quirks • M Mode")
         elif component_id == "CLASSICAL_SCOTIA" and values.get("scotia_mode") == "OPTICAL":
@@ -1110,7 +1110,7 @@ class CPC_OT_PlacePart(Operator):
         suffix = f" | Typed {typed}" if typed else ""
         siblings = placement_parameters.by_hotkey_all(self._placement_parameter_map(), self._dimension_mode)
         cycle_hint = f"  {self._dimension_mode}: Next member" if len(siblings) > 1 else ""
-        shown = (str(int(value)) if descriptor and descriptor.semantic=="COUNT" else f"{value:.3f}×" if descriptor and descriptor.semantic=="FACTOR" else viewport_overlay.format_length(context, value))
+        shown = (str(int(value)) if descriptor and descriptor.semantic=="COUNT" else f"{math.degrees(value):.2f}°" if descriptor and descriptor.semantic=="ANGLE" else f"{value:.3f}×" if descriptor and descriptor.semantic=="FACTOR" else viewport_overlay.format_length(context, value))
         context.workspace.status_text_set(
             f"Adjust {label} | Mouse: Adjust  Shift: Fine{cycle_hint}  Type exact value  LMB/Enter: Accept  RMB/Esc: Cancel | Value {shown}{suffix}"
         )
@@ -1123,6 +1123,8 @@ class CPC_OT_PlacePart(Operator):
         descriptor = self._placement_parameter_descriptor(self._dimension_mode)
         if descriptor and descriptor.semantic=="COUNT":
             value=max(1,round(self._dimension_start_value+self._dimension_raw_delta*15))
+        elif descriptor and descriptor.semantic == "ANGLE":
+            value = self._dimension_start_value + self._dimension_raw_delta * 0.5
         elif descriptor and descriptor.semantic == "SIGNED_LENGTH":
             scale = max(abs(self._dimension_start_value), float(self._arch_params["height"])*.1)
             value = self._dimension_start_value + scale*self._dimension_raw_delta
@@ -1143,7 +1145,9 @@ class CPC_OT_PlacePart(Operator):
                 if typed:
                     try:
                         descriptor = self._placement_parameter_descriptor(self._dimension_mode)
-                        if descriptor and descriptor.semantic in {"FACTOR","COUNT"}:
+                        if descriptor and descriptor.semantic == "ANGLE":
+                            value = semantic_gestures.parse_angle_degrees(typed)
+                        elif descriptor and descriptor.semantic in {"FACTOR","COUNT"}:
                             value = semantic_gestures.parse_positive_factor(typed)
                         else:
                             value = interaction_units.parse_length(
@@ -1198,7 +1202,9 @@ class CPC_OT_PlacePart(Operator):
                 if typed:
                     try:
                         descriptor = self._placement_parameter_descriptor(self._dimension_mode)
-                        if descriptor and descriptor.semantic in {"FACTOR","COUNT"}:
+                        if descriptor and descriptor.semantic == "ANGLE":
+                            value = semantic_gestures.parse_angle_degrees(typed)
+                        elif descriptor and descriptor.semantic in {"FACTOR","COUNT"}:
                             value = semantic_gestures.parse_positive_factor(typed)
                         else:
                             value = interaction_units.parse_length(
@@ -1469,6 +1475,8 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
         descriptor = self._placement_parameter_descriptor(mode)
         if descriptor is None:
             raise KeyError(mode)
+        if descriptor.semantic=="ANGLE":
+            return architectural_recipes.extension_angle(self._component_id,self._arch_params,descriptor.field.removesuffix("_angle"))
         if descriptor.field in {"step_tread","step_rise"}:
             return semantic_paths.step_size(self._arch_params)[0 if descriptor.field=="step_tread" else 1]
         return float(self._arch_params.get(descriptor.field, 0.001))
@@ -1507,7 +1515,7 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
         baseline = getattr(self, "_packed_dimension_baseline", None)
         if baseline is not None:
             self._arch_params = dict(baseline)
-        if descriptor.semantic != "SIGNED_LENGTH":
+        if descriptor.semantic not in {"SIGNED_LENGTH","ANGLE"}:
             value = max(value,1e-6)
         if descriptor.field == "scotia_p2_y":
             value = max(value, self._arch_params["scotia_p1_y"] + max(self._arch_params["height"]*1e-5,1e-9))
@@ -1518,7 +1526,10 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
         if self._component_id in semantic_paths.EXTENSION_IDS:
             if descriptor.field=="fillet_a": self._arch_params["start_enabled"]=True
             if descriptor.field=="fillet_b": self._arch_params["end_enabled"]=True
-        self._arch_params = semantic_paths.edit(self._arch_params,descriptor.field,value) if self._component_id in semantic_paths.IDS else dict(self._arch_params,**{descriptor.field:value})
+        if descriptor.semantic=="ANGLE":
+            self._arch_params=architectural_recipes.edit_extension_angle(self._component_id,self._arch_params,descriptor.field.removesuffix("_angle"),value)
+        else:
+            self._arch_params = semantic_paths.edit(self._arch_params,descriptor.field,value) if self._component_id in semantic_paths.IDS else dict(self._arch_params,**{descriptor.field:value})
         self._arch_params = architectural_recipes.normalize_parameters(self._component_id, self._arch_params)
         self._local_matrices = architectural_components.refresh_preview(
             self._obj, self._parts, self._component_id, self._arch_params

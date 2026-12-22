@@ -6,6 +6,7 @@
 - Flip X/Y at the active Edit Anchor, or Mirror X/Y to create and join a reflected open chain.
 - Explicit Detach and Snap Anchor to Cursor; use native Blender transforms for fine positioning.
 - Preserve reflected component dimensions and constructed recipe orientation during subsequent edits.
+- Live Start/End Fillet Angle fields during placement and semantic edit; F/J cycle from length to angle. Exact signed degrees, mouse fine adjustment, and independent directions.
 - Development milestone: direct external reference snapping and supported-version validation pending.
 
 ## 0.5.0 — Release preparation (feature-frozen)
