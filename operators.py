@@ -8,7 +8,7 @@ from mathutils import Matrix, Vector, geometry as mu_geometry
 from bpy_extras import view3d_utils
 
 from . import architectural_components, architectural_recipes, compound_geometry, connected_transforms, geometry, interaction_units, junctions, library, placement_parameters, primitives, profile_presets, profile_transforms, properties, primitive_geometry, semantic_gestures, user_profiles, viewport_overlay, viewport_semantics
-from . import EXTENSION_VERSION, construction_snap, draw_geometry, semantic_paths, tangent_repeat
+from . import EXTENSION_VERSION, construction_snap, draw_geometry, semantic_paths, tangent_repeat, component_assembly
 
 
 def _settings(context):
@@ -1863,6 +1863,62 @@ class CPC_OT_RepeatAlongTangent(Operator):
         return {'FINISHED'}
 
 
+class CPC_OT_ComponentAssembly(Operator):
+    bl_idname = "cpc.component_assembly"
+    bl_label = "CPC Component Assembly"
+    bl_description = "Duplicate, flip, mirror, detach or reposition selected CPC construction components"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    action: EnumProperty(items=(
+        ('DUPLICATE', "Duplicate Selected", "Independent copy; move with Blender G"),
+        ('FLIP_X', "Flip X", "Negate construction X about the active endpoint"),
+        ('FLIP_Y', "Flip Y", "Negate construction Y about the active endpoint"),
+        ('MIRROR_X', "Mirror X", "Copy selected open chain across the vertical line through its free endpoint"),
+        ('MIRROR_Y', "Mirror Y", "Copy selected open chain across the horizontal line through its free endpoint"),
+        ('DETACH', "Detach Selected", "Remove only connections to unselected components"),
+        ('CURSOR', "Anchor to Cursor", "Move the selected assembly to the 3D cursor"),
+    ), default='DUPLICATE')
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.mode == 'OBJECT' and junctions.reconnect_eligible(context.object)
+                    and not viewport_overlay.interaction_active())
+
+    def execute(self, context):
+        settings = _settings(context)
+        try:
+            active = context.object
+            available = _active_builder_parts(context.scene, settings)
+            parts = component_assembly.selection(context.selected_objects, active, available)
+            pivot = component_assembly.anchor(active)
+            tolerance = max(float(settings.merge_tolerance), 1e-7)
+            copies = None
+            if self.action == 'DUPLICATE':
+                copies = component_assembly.duplicate(context, parts, available)
+            elif self.action.startswith('FLIP_'):
+                component_assembly.flip(context, parts, pivot, self.action[-1], available)
+            elif self.action.startswith('MIRROR_'):
+                copies = component_assembly.mirror(context, parts, pivot, self.action[-1], available, tolerance)
+            elif self.action == 'DETACH':
+                count = component_assembly.detach(parts, available)
+                self.report({'INFO'}, f"Detached {count} external connections")
+            elif self.action == 'CURSOR':
+                component_assembly.snap_cursor(context, parts, pivot, available, tolerance)
+            if copies:
+                for obj in list(context.selected_objects):
+                    obj.select_set(False)
+                for clone in copies.values():
+                    clone.select_set(True)
+                context.view_layer.objects.active = copies[active]
+                if self.action == 'DUPLICATE':
+                    self.report({'INFO'}, "Independent copy selected; G to move, R to rotate, S to resize")
+            viewport_overlay.tag_redraw_all(context)
+        except Exception as exc:
+            self.report({'WARNING'}, str(exc))
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
 class CPC_OT_ViewportDimensionEdit(Operator):
     bl_idname = "cpc.viewport_dimension_edit"
     bl_label = "Edit Semantics in Viewport"
@@ -2436,7 +2492,7 @@ class CPC_OT_SetEditAnchor(Operator):
         obj = context.object
         return bool(
             obj and obj.type == 'CURVE' and obj.get("cpc_part")
-            and obj.get("cpc_parametric") and not obj.get("cpc_preview")
+            and (obj.get("cpc_parametric") or obj.get("cpc_custom_bezier")) and not obj.get("cpc_preview")
         )
 
     def execute(self, context):
@@ -4743,6 +4799,7 @@ _CLASSES = (
     CPC_OT_PlacePart,
     CPC_OT_PlaceArchitecturalComponent,
     CPC_OT_RepeatAlongTangent,
+    CPC_OT_ComponentAssembly,
     CPC_OT_ViewportDimensionEdit,
     CPC_OT_SetEditAnchor,
     CPC_OT_AdjustPartRotation,

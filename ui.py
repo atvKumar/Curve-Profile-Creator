@@ -693,6 +693,24 @@ class CPC_PT_Main(Panel):
         selected = _selected_cpc_part(context)
         if selected:
             self._draw_selected_part(box, context, settings, selected)
+            assembly = box.box()
+            assembly.label(text="Component Assembly", icon='MOD_MIRROR')
+            if selected.get("cpc_custom_bezier"):
+                row = assembly.row(align=True)
+                row.label(text="Edit Anchor")
+                row.operator("cpc.set_edit_anchor", text="Start ✓" if not selected.get("cpc_anchor_index", 0) else "Start").anchor = 0
+                row.operator("cpc.set_edit_anchor", text="End ✓" if selected.get("cpc_anchor_index", 0) else "End").anchor = 1
+            row = assembly.row(align=True)
+            row.operator("cpc.component_assembly", text="Duplicate Selected", icon='DUPLICATE').action = 'DUPLICATE'
+            row.operator("cpc.component_assembly", text="Detach").action = 'DETACH'
+            row = assembly.row(align=True)
+            row.operator("cpc.component_assembly", text="Flip X").action = 'FLIP_X'
+            row.operator("cpc.component_assembly", text="Flip Y").action = 'FLIP_Y'
+            row = assembly.row(align=True)
+            row.operator("cpc.component_assembly", text="Mirror X").action = 'MIRROR_X'
+            row.operator("cpc.component_assembly", text="Mirror Y").action = 'MIRROR_Y'
+            assembly.operator("cpc.component_assembly", text="Snap Anchor to Cursor", icon='PIVOT_CURSOR').action = 'CURSOR'
+            assembly.label(text="Active Edit Anchor = pivot", icon='INFO')
         else:
             info = box.row()
             info.enabled = False

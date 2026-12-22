@@ -478,9 +478,11 @@ def _raw_scale(obj):
     return values
 
 
-def _set_neutral_scale(objects):
+def _set_neutral_scale(objects, *, preserve_reflection=False):
     for item in objects:
-        item.scale = (1.0, 1.0, 1.0)
+        # Reflected component matrices can decompose to signed unit scales.
+        # Remove magnitude only; complete-profile placement still owns its flips.
+        item.scale = tuple(math.copysign(1.0, v) for v in _raw_scale(item)) if preserve_reflection else (1.0, 1.0, 1.0)
 
 
 def _profile_settings(context):
@@ -500,7 +502,7 @@ def capture_edit_state(obj, field_id):
         if not scope:
             raise ValueError("Component Size has no editable objects")
         for item in scope:
-            if any(abs(value - 1.0) > 1.0e-6 for value in _raw_scale(item)):
+            if any(abs(abs(value) - 1.0) > 1.0e-6 for value in _raw_scale(item)):
                 raise ValueError("Component Size requires neutral Object Scale")
         resize_state = capture_uniform_resize_state(obj)
         if not resize_state:
@@ -580,7 +582,7 @@ def apply_edit_value(obj, field_id, value, state, context=None):
             context,
         )
         if applied:
-            _set_neutral_scale(uniform_resize_scope(obj))
+            _set_neutral_scale(uniform_resize_scope(obj), preserve_reflection=True)
         return bool(applied)
 
     if kind=="PATH_VALUE":
@@ -656,7 +658,7 @@ def restore_edit_state(obj, field_id, state, context=None):
             context,
         )
         if restored:
-            _set_neutral_scale(uniform_resize_scope(obj))
+            _set_neutral_scale(uniform_resize_scope(obj), preserve_reflection=True)
         return bool(restored)
 
     if kind in {"SCOTIA_VALUE","PATH_VALUE"}:

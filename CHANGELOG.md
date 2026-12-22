@@ -1,5 +1,13 @@
 # Curve Profile Creator — Changelog
 
+## 0.5.1 — Component assembly (development candidate)
+
+- Duplicate selected CPC components independently; expand packed components and retain internal junctions.
+- Flip X/Y at the active Edit Anchor, or Mirror X/Y to create and join a reflected open chain.
+- Explicit Detach and Snap Anchor to Cursor; use native Blender transforms for fine positioning.
+- Preserve reflected component dimensions and constructed recipe orientation during subsequent edits.
+- Development milestone: direct external reference snapping and supported-version validation pending.
+
 ## 0.5.0 — Release preparation (feature-frozen)
 
 - Consolidated 13-component catalogue, universal optional end fillets, optical Scotia, generalized steps and linked quirks.

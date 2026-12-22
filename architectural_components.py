@@ -435,12 +435,12 @@ def _update_constructed_geometry(parts, old_layout, new_layout, *, anchor_index,
         if directional:
             delta_turn = architectural_recipes.directional_turn_delta(
                 old_layout, new_layout, index, anchor_index)
-            # Reflection changes the sign of a local XY rotation in world XY.
-            m = obj.matrix_world
-            if m[0][0]*m[1][1]-m[0][1]*m[1][0] < 0:
-                delta_turn = -delta_turn
         else:
             delta_turn = _recipe_turn_delta(old_layout, new_layout, index, anchor_index)
+        # Reflection conjugates local XY rotation in world XY for either recipe.
+        m = obj.matrix_world
+        if m[0][0]*m[1][1]-m[0][1]*m[1][0] < 0:
+            delta_turn = -delta_turn
         _rotate_recipe_line(
             obj, delta_turn, anchor_index,
             tolerance=tolerance, maintain=maintain, instance_id=instance_id,

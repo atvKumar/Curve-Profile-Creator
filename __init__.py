@@ -1,4 +1,4 @@
-EXTENSION_VERSION = "0.5.0"
+EXTENSION_VERSION = "0.5.1"
 
 from . import user_profiles, properties, connected_transforms, viewport_overlay, operators, profile_optimizer, ui
 

@@ -22,7 +22,7 @@ def main():
     args=p.parse_args()
     manifest=tomllib.loads((ROOT/"blender_manifest.toml").read_text(encoding="utf-8"))
     version=manifest["version"]
-    assert version=="0.5.0" and manifest["blender_version_min"]=="5.2.0"
+    assert version=="0.5.1" and manifest["blender_version_min"]=="5.2.0"
     tree=ast.parse((ROOT/"__init__.py").read_text(encoding="utf-8"))
     versions=[ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign)
               and any(isinstance(t,ast.Name) and t.id=="EXTENSION_VERSION" for t in n.targets)]
@@ -38,7 +38,7 @@ def main():
     run(args.blender,"--command","extension","build","--source-dir",ROOT,"--output-filepath",target)
     with zipfile.ZipFile(target) as z:
         names=set(z.namelist())
-        required={"blender_manifest.toml","__init__.py","profile_optimizer.py","profile_sampling.py"}
+        required={"blender_manifest.toml","__init__.py","profile_optimizer.py","profile_sampling.py","component_assembly.py"}
         if not required<=names:
             raise RuntimeError("Missing runtime package files: "+str(required-names))
         blocked=tuple(("tests/","tools/","docs/",".git/",".github/","dist/"))
