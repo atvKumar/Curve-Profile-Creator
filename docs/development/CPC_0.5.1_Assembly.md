@@ -57,7 +57,10 @@ labels; shared-profile and copy-UV warnings remain visible.
 ## Hidden size tools
 
 In Object Mode, F3 searches for **CPC: Paste Polygon Size** (Shift+Alt+P)
-and **CPC: Fit Profile to Size** (Shift+Alt+F). No sidebar controls are added.
+and **CPC: Fit Profile to Size** (Shift+Alt+F). Both are also accessible in
+Object > CPC Size Tools, so normal Blender Menu Search can index them.
+No sidebar controls are added. The shortcuts take priority within the add-on
+Object Mode keymap.
 
 - Copy a catalogue size such as `Size: 5/8″ x 13/16″.` or type it directly.
   Bare numbers mean inches; explicit mm/cm/m and inch/foot units are supported.
@@ -65,10 +68,12 @@ and **CPC: Fit Profile to Size** (Shift+Alt+F). No sidebar controls are added.
 - Paste Polygon Size creates a single wire-display, non-rendering mesh quad
   from world origin towards +X/+Y, using the scene unit scale. Its vertices
   can be used by Blender's normal snapping tools.
-- Select one committed CPC profile, or select it together with a single
-  axis-aligned rectangle on the same XY plane. Fit Profile to Size defaults
-  to the selected rectangle when present, or a pasted virtual rectangle
-  otherwise. The latter starts at XY origin on the profile plane.
+- Fit Profile to Size opens even without a selected profile. Select a
+  committed CPC profile, or choose it by name in the dialog. The selected
+  CPC profile or current active CPC profile is prefilled when unambiguous.
+  Select an axis-aligned rectangle on the same XY plane to use it as the
+  target; otherwise the pasted virtual rectangle starts at XY origin on
+  the profile plane. Commit any reopened component edits before fitting.
 - Fit uniformly enlarges or reduces the profile to fit inside the rectangle,
   preserving proportions and centering it. Move Only centers without resizing;
   it may exceed the rectangle. No automatic rotation, nonuniform stretch, or
@@ -96,7 +101,7 @@ Run from a complete source checkout:
 - `python tools/build_release.py --blender <path-to-blender>`
 
 The revised candidate passes the 65 unit tests, 8 direct-control and
-directional-recipe tests, 14 assembly/angle/UI tests, and 8 size-tool integration tests
+directional-recipe tests, 14 assembly/angle/UI tests, and 12 size-tool integration tests
 on the available Blender 4.3.2 background runtime, including mirror
 Commit/Reopen/Recommit and reflected packed parameter edits. The signed
 packed-turn regression fails with the old implementation and passes with the

@@ -14,15 +14,42 @@ _KEYMAPS = []
 
 def _available(context):
     return (getattr(context, "mode", "") == 'OBJECT'
-            and getattr(context.scene, "cpc_settings", None) is not None
+            and getattr(getattr(context, "scene", None), "cpc_settings", None) is not None
             and not viewport_overlay.interaction_active())
 
 
+def _is_profile(obj):
+    return bool(obj and obj.type == 'CURVE' and obj.get("cpc_profile")
+                and not obj.get("cpc_part") and not obj.get("cpc_preview"))
+
+
+def _selected_profiles(context):
+    return [obj for obj in getattr(context, "selected_objects", ()) if _is_profile(obj)]
+
+
 def _selected_profile(context):
-    profiles = [obj for obj in context.selected_objects if obj.type == 'CURVE'
-                and obj.get("cpc_profile") and not obj.get("cpc_part")
-                and not obj.get("cpc_preview")]
+    profiles = _selected_profiles(context)
     return profiles[0] if len(profiles) == 1 else None
+
+
+def _named_profile(context, name):
+    obj = context.view_layer.objects.get(name)
+    return obj if _is_profile(obj) else None
+
+
+def _profile_search(self, context, edit_text):
+    return [obj.name for obj in context.view_layer.objects
+            if _is_profile(obj) and edit_text.casefold() in obj.name.casefold()]
+
+
+def _profile_for_fit(context, name):
+    # An explicit dialog choice must never fall back to another profile.
+    return _named_profile(context, name) if name else _selected_profile(context)
+
+
+def _profile_editing(context, profile):
+    editing_id = context.scene.cpc_settings.editing_profile_id
+    return bool(editing_id and profile.get("cpc_profile_id") == editing_id)
 
 
 def _selected_reference(context):
@@ -204,6 +231,8 @@ class CPC_OT_FitProfileSize(bpy.types.Operator):
 
     size: StringProperty(name="Size", default=_EXAMPLE, options={'SKIP_SAVE'})
     swap_xy: BoolProperty(name="Swap X/Y", default=False, options={'SKIP_SAVE'})
+    profile_name: StringProperty(name="Profile", description="Committed CPC profile to resize or move",
+                                 search=_profile_search, options={'SKIP_SAVE'})
     target: EnumProperty(name="Target", items=[
         ('PASTED', "Pasted Size", "Origin to positive X/Y on the profile plane"),
         ('REFERENCE', "Rectangle", "Selected axis-aligned mesh rectangle")],
@@ -215,9 +244,18 @@ class CPC_OT_FitProfileSize(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return _available(context) and _selected_profile(context) is not None
+        # Keep the command discoverable even before selecting a profile.
+        # Selection is validated in the dialog and at execution instead.
+        return _available(context)
 
     def invoke(self, context, event):
+        selected = _selected_profiles(context)
+        profile = selected[0] if len(selected) == 1 else None
+        if not selected:
+            active = context.scene.cpc_settings.active_profile
+            if _is_profile(active) and _named_profile(context, active.name):
+                profile = active
+        self.profile_name = profile.name if profile else ""
         self.size = _clipboard_size(context)
         self.swap_xy = False
         self.target = 'REFERENCE' if _selected_reference(context) else 'PASTED'
@@ -226,6 +264,12 @@ class CPC_OT_FitProfileSize(bpy.types.Operator):
 
     def draw(self, context):
         layout = self.layout
+        layout.prop(self, "profile_name")
+        profile = _profile_for_fit(context, self.profile_name)
+        if not profile:
+            layout.label(text="Choose or commit a CPC profile", icon='INFO')
+        elif _profile_editing(context, profile):
+            layout.label(text="Commit component edits before fitting", icon='ERROR')
         layout.prop(self, "target", expand=True)
         layout.prop(self, "mode", expand=True)
         if self.target == 'PASTED':
@@ -236,15 +280,16 @@ class CPC_OT_FitProfileSize(bpy.types.Operator):
                 _draw_dimensions(layout, context, high.x-low.x, high.y-low.y)
             except ValueError as exc:
                 layout.label(text=str(exc), icon='ERROR')
-        profile = _selected_profile(context)
         if profile and geometry.profile_users(profile):
             layout.label(text="Shared sweeps will update", icon='INFO')
 
     def execute(self, context):
-        profile = _selected_profile(context)
+        profile = _profile_for_fit(context, self.profile_name)
         try:
             if profile is None:
-                raise ValueError("Select one committed CPC profile")
+                raise ValueError("Choose or commit a CPC profile first")
+            if _profile_editing(context, profile):
+                raise ValueError("Commit component edits before fitting")
             if profile.data.users > 1 or profile.data.library or profile.library:
                 raise ValueError("Make the profile curve single-user and local first")
             if profile.data.bevel_object or profile.data.extrude or profile.data.bevel_depth or profile.modifiers:
@@ -291,21 +336,40 @@ class CPC_OT_FitProfileSize(bpy.types.Operator):
         return {'FINISHED'}
 
 
-_CLASSES = (CPC_OT_PastePolygonSize, CPC_OT_FitProfileSize)
+class VIEW3D_MT_CPCSizeTools(bpy.types.Menu):
+    bl_idname = "VIEW3D_MT_cpc_size_tools"
+    bl_label = "CPC Size Tools"
+
+    def draw(self, context):
+        layout = self.layout
+        layout.operator_context = 'INVOKE_DEFAULT'
+        layout.operator("cpc.paste_polygon_size")
+        layout.operator("cpc.fit_profile_size")
+
+
+def _draw_size_menu(self, context):
+    self.layout.menu("VIEW3D_MT_cpc_size_tools")
+
+
+_OPERATORS = (CPC_OT_PastePolygonSize, CPC_OT_FitProfileSize)
+_CLASSES = (*_OPERATORS, VIEW3D_MT_CPCSizeTools)
 
 
 def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
+    # F3 is Menu Search; registering the operator alone does not expose it.
+    bpy.types.VIEW3D_MT_object.append(_draw_size_menu)
     config = bpy.context.window_manager.keyconfigs.addon
     if config:
         km = config.keymaps.new(name='Object Mode', space_type='EMPTY')
-        for cls, key in zip(_CLASSES, ('P', 'F')):
-            kmi = km.keymap_items.new(cls.bl_idname, key, 'PRESS', alt=True, shift=True)
+        for cls, key in zip(_OPERATORS, ('P', 'F')):
+            kmi = km.keymap_items.new(cls.bl_idname, key, 'PRESS', alt=True, shift=True, head=True)
             _KEYMAPS.append((km, kmi))
 
 
 def unregister():
+    bpy.types.VIEW3D_MT_object.remove(_draw_size_menu)
     for km, kmi in _KEYMAPS:
         km.keymap_items.remove(kmi)
     _KEYMAPS.clear()

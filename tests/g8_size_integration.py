@@ -58,6 +58,54 @@ class Sizes(unittest.TestCase):
         self.ctx.view_layer.update()
         return r
 
+    def test_fit_command_poll_without_selection(self):
+        # A restrictive selection poll previously hid the operator and silently
+        # dropped its key binding before the target could be chosen.
+        self.assertEqual(list(self.ctx.selected_objects), [])
+        self.assertTrue(bpy.ops.cpc.fit_profile_size.poll())
+
+    def test_object_menu_exposes_both_commands(self):
+        # F3 searches menu entries, not all registered operators. Follow the
+        # actual appended callback and submenu draw using a layout recorder.
+        from types import SimpleNamespace
+        class Recorder:
+            def __init__(self):
+                self.menus=[];self.operators=[]
+            def menu(self, name, **kwargs): self.menus.append(name)
+            def operator(self, name, **kwargs): self.operators.append(name)
+            def separator(self): pass
+        recorder=Recorder()
+        callbacks=getattr(bpy.types.VIEW3D_MT_object.draw,"_draw_funcs",())
+        for callback in callbacks:
+            if callback.__module__==size_tools.__name__:
+                callback(SimpleNamespace(layout=recorder), self.ctx)
+        self.assertEqual(len(recorder.menus),1, "CPC submenu missing from Object menu")
+        menu=getattr(bpy.types,recorder.menus[0])
+        menu.draw(SimpleNamespace(layout=recorder),self.ctx)
+        self.assertEqual(set(recorder.operators), {"cpc.paste_polygon_size","cpc.fit_profile_size"})
+        self.assertEqual(recorder.operator_context, "INVOKE_DEFAULT")
+
+    def test_explicit_profile_with_only_rectangle_selected(self):
+        profile=self.profile()
+        ref=self.rectangle("40mm x 20mm")
+        self.assertEqual(list(self.ctx.selected_objects),[ref])
+        self.assertIn("profile_name", bpy.ops.cpc.fit_profile_size.get_rna_type().properties.keys())
+        self.assertEqual(self.fit(profile_name=profile.name,mode="FIT",target="REFERENCE"),{'FINISHED'})
+        lo,hi=self.bounds(profile)
+        self.close(lo,(.01,0));self.close(hi,(.03,.02))
+
+    def test_size_shortcuts_registered_with_priority(self):
+        km=self.ctx.window_manager.keyconfigs.addon.keymaps.get("Object Mode")
+        keys=list(km.keymap_items)
+        expected={"cpc.paste_polygon_size":"P","cpc.fit_profile_size":"F"}
+        for op,key in expected.items():
+            matches=[item for item in keys if item.idname==op]
+            self.assertEqual(len(matches),1)
+            item=matches[0]
+            self.assertEqual((item.type,item.value,item.shift,item.alt,item.ctrl),(key,"PRESS",True,True,False))
+        self.assertEqual({item.idname for item in keys[:2]},set(expected),
+                         "Size key bindings should take precedence in Object Mode")
+
     def test_reference_polygon_swap_and_scale_length(self):
         self.ctx.scene.unit_settings.system='METRIC'
         self.ctx.scene.unit_settings.scale_length=.01
