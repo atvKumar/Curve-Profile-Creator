@@ -5,14 +5,14 @@ import unittest
 import sys
 from pathlib import Path
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT.parent))
 pkg=importlib.import_module(ROOT.name)
 pkg.register()
-geometry,library,primitives,profile_transforms,user_profiles,properties,size_tools=(importlib.import_module(ROOT.name+"."+n) for n in
-    ("geometry","library","primitives","profile_transforms","user_profiles","properties","size_tools"))
+geometry,library,primitives,profile_transforms,user_profiles,properties,size_tools,junctions,architectural_components,viewport_semantics=(importlib.import_module(ROOT.name+"."+n) for n in
+    ("geometry","library","primitives","profile_transforms","user_profiles","properties","size_tools","junctions","architectural_components","viewport_semantics"))
 
 
 class Sizes(unittest.TestCase):
@@ -57,6 +57,115 @@ class Sizes(unittest.TestCase):
         r=bpy.ops.cpc.fit_profile_size(**kwargs)
         self.ctx.view_layer.update()
         return r
+
+    def part(self, x=0, y=0, angle=0, width=.01):
+        obj=primitives.create_object("LINE",width,width)
+        self.coll.objects.link(obj)
+        obj["cpc_part"]=True
+        obj["cpc_build_session_id"]="g8-test"
+        obj["cpc_seq"]=len(self.coll.objects)
+        obj.matrix_world=Matrix.Translation((x,y,0)) @ Matrix.Rotation(angle,4,'Z')
+        self.ctx.view_layer.update()
+        return obj
+
+    def test_fit_selected_connected_components_preserves_editable_dimensions(self):
+        a,b=self.part(),self.part(.01,0,math.pi/2)
+        junctions.connect_chain([a,b])
+        link=junctions.endpoint_id(a,1)
+        self.select(a,b)
+        self.assertEqual(self.fit(size="40mm x 20mm"),{'FINISHED'})
+        self.close(library.object_endpoint_world(a,0),(.01,0,0))
+        self.close(library.object_endpoint_world(a,1),(.03,0,0))
+        self.close(library.object_endpoint_world(b,0),(.03,0,0))
+        self.close(library.object_endpoint_world(b,1),(.03,.02,0))
+        for obj in a,b:
+            self.assertAlmostEqual(obj.cpc_param_width,.02)
+            self.close(obj.scale,(1,1,1))
+            self.assertIsNotNone(viewport_semantics.capture_edit_state(obj,"part_size"))
+        self.assertEqual(junctions.endpoint_id(a,1),link)
+        self.assertEqual(junctions.endpoint_id(b,0),link)
+        self.assertEqual(bpy.ops.cpc.commit_profile(profile_name="Fitted"),{'FINISHED'})
+        lo,hi=size_tools.profile_bounds(self.settings.active_profile)
+        # Committed profiles use their first endpoint as local origin.
+        self.close(hi-lo,(.02,.02,0))
+
+    def test_fit_current_build_with_only_rectangle_selected(self):
+        a,b=self.part(),self.part(.01,0,math.pi/2)
+        junctions.connect_chain([a,b])
+        ref=self.rectangle("40mm x 20mm")
+        ref.location=(.03,.04,0);self.ctx.view_layer.update()
+        self.assertEqual(self.fit(mode="MOVE",target="REFERENCE"),{'FINISHED'})
+        self.close(library.object_endpoint_world(a,0),(.045,.045,0))
+        self.close(library.object_endpoint_world(b,1),(.055,.055,0))
+        self.assertAlmostEqual(a.cpc_param_width,.01)
+
+    def test_packed_component_selection_expands_and_resizes_recipe(self):
+        params={"width":.04,"height":.01}
+        proxy,parts,_,_=architectural_components.create_preview(self.ctx,"V_GROOVE",params)
+        bpy.data.objects.remove(proxy,do_unlink=True)
+        for i,p in enumerate(parts):
+            p["cpc_preview"]=False;p["cpc_build_session_id"]="g8-test";p["cpc_seq"]=i+1
+        junctions.connect_chain(parts)
+        architectural_components.initialise_instance(parts,"V_GROOVE",params)
+        self.ctx.view_layer.update()
+        self.select(parts[-1])
+        self.assertEqual(self.fit(size="80mm x 20mm"),{'FINISHED'})
+        self.assertAlmostEqual(parts[0].cpc_arch_width,.08)
+        self.assertAlmostEqual(parts[0].cpc_arch_height,.02)
+        for a,b in zip(parts,parts[1:]):
+            self.close(library.object_endpoint_world(a,1),library.object_endpoint_world(b,0))
+        lo,hi=size_tools._group_bounds(parts)
+        self.close(lo,(0,0,0));self.close(hi,(.08,.02,0))
+        for part in parts:
+            self.close(part.scale,(1,1,1))
+            self.assertIsNotNone(viewport_semantics.capture_edit_state(part,"part_size"))
+
+    def test_packed_custom_fillet_angle_preserved_after_fit(self):
+        params={"width":.03,"start_enabled":True,"end_enabled":True,
+                "fillet_a":.005,"fillet_b":.01,"equal_fillets":False,
+                "start_direction":"CUSTOM","start_angle":math.pi/2,
+                "end_direction":"CUSTOM","end_angle":-math.pi/2}
+        proxy,parts,_,_=architectural_components.create_preview(self.ctx,"LINE_PROFILE",params)
+        bpy.data.objects.remove(proxy,do_unlink=True)
+        for i,p in enumerate(parts):
+            p["cpc_preview"]=False;p["cpc_build_session_id"]="g8-test";p["cpc_seq"]=i+1
+        junctions.connect_chain(parts)
+        architectural_components.initialise_instance(parts,"LINE_PROFILE",params)
+        self.ctx.view_layer.update()
+        self.select(parts[0])
+        lo,hi=size_tools._group_bounds(parts)
+        self.assertEqual(self.fit(size=f"{2*(hi.x-lo.x):.9f}m x {2*(hi.y-lo.y):.9f}m"),{'FINISHED'})
+        self.assertAlmostEqual(parts[0].cpc_arch_width,.06)
+        self.assertAlmostEqual(parts[0].cpc_arch_fillet_a,.01)
+        self.assertAlmostEqual(parts[0].cpc_arch_fillet_b,.02)
+        self.assertAlmostEqual(parts[0].cpc_arch_start_angle,math.pi/2)
+        self.assertAlmostEqual(parts[0].cpc_arch_end_angle,-math.pi/2)
+
+    def test_custom_bezier_part_fits_without_raw_object_scale(self):
+        a=self.part();a["cpc_custom_bezier"]=True;a["cpc_parametric"]=False
+        self.select(a)
+        self.assertEqual(self.fit(size="20mm x 10mm"),{'FINISHED'})
+        self.close(library.object_endpoint_world(a,0),(0,.005,0))
+        self.close(library.object_endpoint_world(a,1),(.02,.005,0))
+        self.close(a.scale,(1,1,1))
+
+    def test_dimension_limit_rolls_back_group(self):
+        a=self.part();self.select(a)
+        before=a.matrix_world.copy()
+        with self.assertRaisesRegex(RuntimeError,"dimension limits"):
+            self.fit(size="0.00001mm x 1mm")
+        self.assertEqual(a.matrix_world,before)
+        self.close(library.object_endpoint_world(a,1),(.01,0,0))
+        self.assertAlmostEqual(a.cpc_param_width,.01)
+
+    def test_fit_partial_chain_refuses_external_link(self):
+        a,b=self.part(),self.part(.01,0)
+        junctions.connect_chain([a,b]);self.select(a)
+        before=b.matrix_world.copy()
+        with self.assertRaisesRegex(RuntimeError,"Detach|select"):
+            self.fit(size="40mm x 20mm")
+        self.assertEqual(b.matrix_world,before)
+        self.assertAlmostEqual(a.cpc_param_width,.01)
 
     def test_fit_command_poll_without_selection(self):
         # A restrictive selection poll previously hid the operator and silently

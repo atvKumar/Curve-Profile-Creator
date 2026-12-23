@@ -8,7 +8,7 @@
 - Preserve reflected component dimensions and constructed recipe orientation during subsequent edits.
 - Live Start/End Fillet Angle fields during placement and semantic edit; F/J cycle from length to angle. Exact signed degrees, mouse fine adjustment, and independent directions.
 - Minimal UI: concise labels and HUD, consolidated assembly/connectivity controls, placement hints under Placement Settings, important warnings retained.
-- Hidden Object Mode tools: Paste Polygon Size (Shift+Alt+P) builds an XY reference quad from clipboard dimensions with optional X/Y swap; Fit Profile to Size (Shift+Alt+F) centers or uniformly fits a committed CPC profile to a pasted size or selected rectangle, preserving its recipe. Both discoverable via F3 and Object > CPC Size Tools. Fit opens before selection and lets the user choose the committed profile; Object Mode shortcuts are registered ahead of default bindings.
+- Hidden Object Mode tools: Paste Polygon Size (Shift+Alt+P) builds an XY reference quad from clipboard dimensions with optional X/Y swap; Fit Profile to Size (Shift+Alt+F) centers or uniformly fits selected construction components, the current Build/Edit session, or a committed profile to a pasted size or selected rectangle. Construction fitting resizes semantic dimensions while retaining internal junctions, fillet angles and signed Object Scale. Both commands are discoverable via F3 and Object > CPC Size Tools; Object Mode shortcuts are registered with priority.
 - Development milestone: direct external reference snapping and supported-version validation pending.
 
 ## 0.5.0 — Release preparation (feature-frozen)

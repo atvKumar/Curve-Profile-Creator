@@ -4,9 +4,11 @@ import math
 
 import bpy
 from bpy.props import BoolProperty, EnumProperty, StringProperty
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
-from . import connected_transforms, geometry, interaction_units, profile_transforms, properties, viewport_overlay
+from . import (component_assembly, connected_transforms, geometry,
+               interaction_units, junctions, operators, profile_transforms, properties,
+               viewport_overlay, viewport_semantics)
 
 _EXAMPLE = '5/8″ x 13/16″'
 _KEYMAPS = []
@@ -55,6 +57,146 @@ def _profile_editing(context, profile):
 def _selected_reference(context):
     refs = [obj for obj in context.selected_objects if obj.type == 'MESH']
     return refs[0] if len(refs) == 1 else None
+
+
+def _active_parts(context):
+    return operators._active_builder_parts(context.scene, context.scene.cpc_settings)
+
+
+def _subject(context, subject, profile_name=""):
+    if subject != 'AUTO':
+        return subject
+    if any(junctions.reconnect_eligible(o) for o in context.selected_objects):
+        return 'SELECTED'
+    if profile_name or _selected_profile(context):
+        return 'PROFILE'
+    if _active_parts(context):
+        return 'BUILD'
+    return 'PROFILE'
+
+
+def _component_parts(context, subject):
+    allowed = _active_parts(context)
+    selected = (allowed if subject == 'BUILD' else
+                [o for o in context.selected_objects if junctions.reconnect_eligible(o)])
+    if not selected:
+        raise ValueError("Select CPC components or choose Current Build")
+    active = context.object if context.object in selected else selected[0]
+    return component_assembly.selection(selected, active, allowed)
+
+
+def _group_bounds(parts):
+    lo, hi = _bounds(point for part in parts for point in profile_bounds(part))
+    if hi.z-lo.z > 1e-6*max(hi.x-lo.x, hi.y-lo.y, 1e-9):
+        raise ValueError("Components must share the XY plane")
+    return lo, hi
+
+
+def _fit_target(context, op, low, high):
+    center = (low+high)*.5
+    if op.target == 'REFERENCE':
+        target_lo, target_hi = reference_bounds(_selected_reference(context))
+        extent = target_hi-target_lo
+        if abs(target_lo.z-center.z) > 1e-6*max(extent.x, extent.y):
+            raise ValueError("Source and rectangle must share the XY plane")
+    else:
+        w, h = _dimensions(context, op.size, op.swap_xy)
+        target_lo, target_hi = Vector((0,0,center.z)), Vector((w,h,center.z))
+        extent = target_hi-target_lo
+    dimensions = high-low
+    ratios = [extent[i]/dimensions[i] for i in (0,1) if dimensions[i] > 0]
+    if not ratios:
+        raise ValueError("Source has no extent")
+    factor = min(ratios) if op.mode == 'FIT' else 1.0
+    if not math.isfinite(factor) or not 1e-9 <= factor <= 1e9:
+        raise ValueError("Resulting scale is outside the usable range")
+    return center, (target_lo+target_hi)*.5, factor, dimensions, extent
+
+
+def _fit_components(context, parts, center, desired, factor):
+    """Resize semantic dimensions once per packed component, then rebase all
+    part origins by the same affine map. No new Object Scale is introduced.
+    """
+    if any(component_assembly._external_links(parts, junctions.component_objects())):
+        raise ValueError("Detach external connections or select the complete connected group")
+    if any(p.data.users > 1 or p.library or p.data.library or p.modifiers or
+           p.data.bevel_object or p.data.bevel_depth or p.data.extrude for p in parts):
+        raise ValueError("Fit requires plain local single-user component curves")
+    matrices = {p: p.matrix_world.copy() for p in parts}
+    original_bounds = {p: profile_bounds(p) for p in parts}
+    settings = context.scene.cpc_settings
+    maintain = settings.maintain_connected_parts
+    resizing = abs(factor-1.) > 1e-9
+    # Regeneration may replace curve data or change stored lengths. Keep a
+    # rollback copy until verified; Move Only needs only the original matrix.
+    backups = {}
+    try:
+        if resizing:
+            for p in parts:
+                backups[p] = (p.data.copy(), p.data.name, p.id_properties_ensure().to_dict())
+        settings.maintain_connected_parts = False
+        if resizing:
+            done = set()
+            for part in parts:
+                if part in done:
+                    continue
+                if part.get("cpc_custom_bezier") and not part.get("cpc_parametric"):
+                    part.data.transform(Matrix.Diagonal((factor,factor,1.,1.)))
+                    done.add(part)
+                else:
+                    state = viewport_semantics.capture_uniform_resize_state(part)
+                    if not viewport_semantics.apply_uniform_resize_state(part, state, factor, context,
+                            preserve_anchor=False, propagate_connected=False):
+                        raise ValueError("Could not resize component " + part.name)
+                    done.update(viewport_semantics.uniform_resize_scope(part))
+        # Semantic updates may move or turn packed members temporarily.
+        # Uniformly scaled intrinsic geometry uses the same original frame.
+        for part, matrix in matrices.items():
+            transform = matrix.copy()
+            delta = matrix.translation-center
+            transform.translation = desired+Vector((factor*delta.x,factor*delta.y,delta.z))
+            part.matrix_world = transform
+            part.update_tag()
+        connected_transforms.sync_objects(parts)
+        context.view_layer.update()
+        connected_transforms.sync_objects(parts)
+        # Guard semantic clamping: a fit that cannot retain the requested
+        # proportions is cancelled rather than silently distorting the parts.
+        for part in parts:
+            if resizing:
+                old_lo,old_hi = original_bounds[part]
+                lo,hi = profile_bounds(part)
+                expected_lo = desired+Vector((factor*(old_lo.x-center.x),factor*(old_lo.y-center.y),old_lo.z-center.z))
+                expected_hi = desired+Vector((factor*(old_hi.x-center.x),factor*(old_hi.y-center.y),old_hi.z-center.z))
+                tolerance = max(1e-7, (expected_hi-expected_lo).length*2e-5)
+                if (lo-expected_lo).length > tolerance or (hi-expected_hi).length > tolerance:
+                    raise ValueError("Requested size exceeds component dimension limits")
+    except Exception:
+        for part, matrix in matrices.items():
+            if part in backups:
+                backup, name, metadata = backups[part]
+                replaced = part.data
+                part.data = backup
+                if replaced.users == 0:
+                    bpy.data.curves.remove(replaced)
+                backup.name = name
+                for key in list(part.keys()):
+                    if key not in metadata:
+                        del part[key]
+                for key, value in metadata.items():
+                    part[key] = value
+            part.matrix_world = matrix
+            part.update_tag()
+        connected_transforms.sync_objects(parts)
+        context.view_layer.update()
+        connected_transforms.sync_objects(parts)
+        raise
+    else:
+        for backup, _, _ in backups.values():
+            if backup.users == 0:
+                bpy.data.curves.remove(backup)
+    finally:
+        settings.maintain_connected_parts = maintain
 
 
 def _metres_per_unit(context):
@@ -226,11 +368,17 @@ class CPC_OT_PastePolygonSize(bpy.types.Operator):
 class CPC_OT_FitProfileSize(bpy.types.Operator):
     bl_idname = "cpc.fit_profile_size"
     bl_label = "CPC: Fit Profile to Size"
-    bl_description = "Center or uniformly scale a committed CPC profile inside a pasted size or selected rectangle"
+    bl_description = "Center or uniformly fit CPC construction parts or a committed profile to a size"
     bl_options = {'REGISTER', 'UNDO'}
 
     size: StringProperty(name="Size", default=_EXAMPLE, options={'SKIP_SAVE'})
     swap_xy: BoolProperty(name="Swap X/Y", default=False, options={'SKIP_SAVE'})
+    subject: EnumProperty(name="Source", items=[
+        ('AUTO', "Auto", "Use selected components, current build, or selected profile"),
+        ('SELECTED', "Selected Parts", "Fit selected CPC components as one group"),
+        ('BUILD', "Current Build", "Fit all components in the current Build/Edit session"),
+        ('PROFILE', "Committed Profile", "Fit a committed CPC profile")],
+        default='AUTO', options={'SKIP_SAVE'})
     profile_name: StringProperty(name="Profile", description="Committed CPC profile to resize or move",
                                  search=_profile_search, options={'SKIP_SAVE'})
     target: EnumProperty(name="Target", items=[
@@ -255,7 +403,8 @@ class CPC_OT_FitProfileSize(bpy.types.Operator):
             active = context.scene.cpc_settings.active_profile
             if _is_profile(active) and _named_profile(context, active.name):
                 profile = active
-        self.profile_name = profile.name if profile else ""
+        self.subject = _subject(context, 'AUTO')
+        self.profile_name = profile.name if profile and self.subject == 'PROFILE' else ""
         self.size = _clipboard_size(context)
         self.swap_xy = False
         self.target = 'REFERENCE' if _selected_reference(context) else 'PASTED'
@@ -264,12 +413,22 @@ class CPC_OT_FitProfileSize(bpy.types.Operator):
 
     def draw(self, context):
         layout = self.layout
-        layout.prop(self, "profile_name")
-        profile = _profile_for_fit(context, self.profile_name)
-        if not profile:
-            layout.label(text="Choose or commit a CPC profile", icon='INFO')
-        elif _profile_editing(context, profile):
-            layout.label(text="Commit component edits before fitting", icon='ERROR')
+        layout.prop(self, "subject")
+        subject = _subject(context, self.subject, self.profile_name)
+        profile = None
+        if subject == 'PROFILE':
+            layout.prop(self, "profile_name")
+            profile = _profile_for_fit(context, self.profile_name)
+            if not profile:
+                layout.label(text="Choose a committed CPC profile", icon='INFO')
+            elif _profile_editing(context, profile):
+                layout.label(text="Commit component edits before fitting", icon='ERROR')
+        else:
+            try:
+                parts = _component_parts(context, subject)
+                layout.label(text=f"{len(parts)} component parts")
+            except ValueError as exc:
+                layout.label(text=str(exc), icon='ERROR')
         layout.prop(self, "target", expand=True)
         layout.prop(self, "mode", expand=True)
         if self.target == 'PASTED':
@@ -284,6 +443,21 @@ class CPC_OT_FitProfileSize(bpy.types.Operator):
             layout.label(text="Shared sweeps will update", icon='INFO')
 
     def execute(self, context):
+        subject = _subject(context, self.subject, self.profile_name)
+        if subject != 'PROFILE':
+            try:
+                context.view_layer.update()
+                parts = _component_parts(context, subject)
+                lo, hi = _group_bounds(parts)
+                center, desired, factor, dimensions, extent = _fit_target(context, self, lo, hi)
+                _fit_components(context, parts, center, desired, factor)
+                if self.mode == 'MOVE' and (dimensions.x>extent.x or dimensions.y>extent.y):
+                    self.report({'INFO'}, "Centered without resizing; parts exceed rectangle")
+            except Exception as exc:
+                self.report({'ERROR'}, str(exc))
+                return {'CANCELLED'}
+            viewport_overlay.tag_redraw_all(context)
+            return {'FINISHED'}
         profile = _profile_for_fit(context, self.profile_name)
         try:
             if profile is None:
@@ -296,22 +470,7 @@ class CPC_OT_FitProfileSize(bpy.types.Operator):
                 raise ValueError("Fit the plain profile curve, not its swept or modified result")
             context.view_layer.update()
             lo, hi = profile_bounds(profile)
-            center = (lo + hi)*.5
-            if self.target == 'REFERENCE':
-                target_lo, target_hi = reference_bounds(_selected_reference(context))
-                extent = target_hi-target_lo
-                if abs(target_lo.z-center.z) > 1e-6*max(extent.x, extent.y):
-                    raise ValueError("Profile and rectangle must share the XY plane")
-            else:
-                w, h = _dimensions(context, self.size, self.swap_xy)
-                target_lo, target_hi = Vector((0,0,center.z)), Vector((w,h,center.z))
-                extent = target_hi-target_lo
-            desired = (target_lo + target_hi)*.5
-            dimensions = hi-lo
-            ratios = [extent[i]/dimensions[i] for i in (0,1) if dimensions[i] > 0]
-            if not ratios:
-                raise ValueError("Profile has no extent")
-            factor = min(ratios) if self.mode == 'FIT' else 1.0
+            center, desired, factor, dimensions, extent = _fit_target(context, self, lo, hi)
             state = profile_transforms.profile_placement_state(profile)
             scale = state["uniform_scale"]*factor
             if not math.isfinite(scale) or not .001 <= scale <= 1e12:

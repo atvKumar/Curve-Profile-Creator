@@ -68,22 +68,30 @@ Object Mode keymap.
 - Paste Polygon Size creates a single wire-display, non-rendering mesh quad
   from world origin towards +X/+Y, using the scene unit scale. Its vertices
   can be used by Blender's normal snapping tools.
-- Fit Profile to Size opens even without a selected profile. Select a
-  committed CPC profile, or choose it by name in the dialog. The selected
-  CPC profile or current active CPC profile is prefilled when unambiguous.
-  Select an axis-aligned rectangle on the same XY plane to use it as the
-  target; otherwise the pasted virtual rectangle starts at XY origin on
-  the profile plane. Commit any reopened component edits before fitting.
-- Fit uniformly enlarges or reduces the profile to fit inside the rectangle,
+- Fit Profile to Size opens even before selecting anything. It defaults to
+  Selected Parts if construction components are selected, Current Build if
+  a Build/Edit session exists with no selected parts or committed profile,
+  or Committed Profile otherwise. The source is explicitly displayed in the
+  dialog. Select a single axis-aligned rectangle along with the parts (in
+  either selection order) or use a pasted size at the XY origin.
+- Fit uniformly enlarges or reduces the source to fit inside the rectangle,
   preserving proportions and centering it. Move Only centers without resizing;
-  it may exceed the rectangle. No automatic rotation, nonuniform stretch, or
-  component-by-component edit is performed.
-- Fit measures actual authored polyline and Bézier extrema rather than
-  handle bounds. Existing rotation, flips and object transforms are retained.
-  It updates canonical CPC profile placement, keeping authoritative recipes
-  editable and updating shared sweep users. Linked/shared curve datablocks,
-  nonplanar profiles, modified/beveled curves and non-axis-aligned rectangles
-  are rejected. Normal Blender undo is supported.
+  it may exceed the rectangle. No automatic rotation or nonuniform stretch.
+- Construction parts remain parametric and editable. The tool expands selected
+  packed members to their entire instance, rescales semantic length parameters
+  once per component, retains angles/rotation/reflection, and places the parts
+  by one common XY transform without introducing Object Scale. Custom Bézier
+  parts are resized in their authored curve data. Internal junctions survive.
+  External junctions require selecting the entire connected group or detaching
+  first; no unselected external components are silently moved. If limitations
+  of semantic dimensions prevent exact fitting, the changes are rolled back.
+- Committed-profile fitting remains available as a separate Source choice.
+  It updates canonical placement, keeps the recipe editable and refreshes
+  shared sweeps. A profile currently reopened for editing must be fitted via
+  its components or committed first.
+- Fit measures authored polyline and actual Bézier extrema, not handle bounds.
+  Linked/shared data, nonplanar or modified curves, and non-axis-aligned
+  rectangles are rejected. Normal Blender undo is supported.
 
 ## Implementation
 
@@ -101,7 +109,7 @@ Run from a complete source checkout:
 - `python tools/build_release.py --blender <path-to-blender>`
 
 The revised candidate passes the 65 unit tests, 8 direct-control and
-directional-recipe tests, 14 assembly/angle/UI tests, and 12 size-tool integration tests
+directional-recipe tests, 14 assembly/angle/UI tests, and 19 size-tool integration tests
 on the available Blender 4.3.2 background runtime, including mirror
 Commit/Reopen/Recommit and reflected packed parameter edits. The signed
 packed-turn regression fails with the old implementation and passes with the
