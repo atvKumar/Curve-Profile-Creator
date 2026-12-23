@@ -38,7 +38,7 @@ def main():
     run(args.blender,"--command","extension","build","--source-dir",ROOT,"--output-filepath",target)
     with zipfile.ZipFile(target) as z:
         names=set(z.namelist())
-        required={"blender_manifest.toml","__init__.py","profile_optimizer.py","profile_sampling.py","component_assembly.py","size_tools.py","curve_point_tools.py","parametric_point_tools.py"}
+        required={"blender_manifest.toml","__init__.py","profile_optimizer.py","profile_sampling.py","component_assembly.py","size_tools.py","curve_point_tools.py","parametric_point_tools.py","dimension_tools.py"}
         if not required<=names:
             raise RuntimeError("Missing runtime package files: "+str(required-names))
         blocked=tuple(("tests/","tools/","docs/",".git/",".github/","dist/"))

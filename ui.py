@@ -427,6 +427,14 @@ class CPC_PT_Main(Panel):
         row = layout.row(align=True)
         row.label(text=f"v{EXTENSION_VERSION}", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
+        row.prop(settings, "measure_dimensions", text="", icon='DRIVER_DISTANCE', toggle=True)
+        if settings.measure_dimensions:
+            row=layout.row(align=True)
+            row.prop(settings,"measure_units",text="")
+            if settings.measure_units in {'ARCH','FRACTION'}:
+                row=layout.row(align=True)
+                row.prop(settings,"measure_fraction_mode",text="")
+                row.prop(settings,"measure_denominator",text="Den")
 
         addon = context.preferences.addons.get(__package__)
         owner = addon.preferences if addon and hasattr(addon.preferences, "ui_tab") else settings

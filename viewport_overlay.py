@@ -15,7 +15,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
 from bpy_extras import view3d_utils
 
-from . import interaction_units, library, viewport_semantics, architectural_components, semantic_paths, placement_parameters
+from . import interaction_units, library, viewport_semantics, architectural_components, semantic_paths, placement_parameters, dimension_tools
 
 
 _HANDLER_3D = None
@@ -418,6 +418,7 @@ def _draw_3d():
             selected
             and viewport_semantics.target_kind(selected) == "COMPONENT"
             and (not modal_here or _STATE.mode == "DIMENSION_EDIT")
+            and not (getattr(_settings(context),"measure_dimensions",False) and not modal_here)
         )
         if show_selected:
             start = library.object_endpoint_world(selected, 0)
@@ -685,9 +686,105 @@ def _draw_selected_semantic_hud(context, obj):
     _draw_hud_rows(context,rows,stable_width=True)
 
 
+def _draw_measurements(context):
+    """Read-only HUD plus native screen-space dimension leaders."""
+    obj=dimension_tools.target(context)
+    if not obj:
+        _draw_hud_rows(context,[("Dimensions",_COLOR_TEXT,"",""),
+                                ("Select a Bézier or Poly curve",_COLOR_MUTED,"","")])
+        return
+    try:
+        d=dimension_tools.measure_curve(obj)
+    except ValueError as exc:
+        _draw_hud_rows(context,[("Dimensions",_COLOR_TEXT,"",""),(str(exc),_COLOR_MUTED,"","")])
+        return
+    labels=dimension_tools.rows(context,obj,d)
+    _draw_hud_rows(context,[(text,_COLOR_TEXT if i==0 else _COLOR_MUTED,"","")
+                            for i,text in enumerate(labels)])
+    project=lambda p:view3d_utils.location_3d_to_region_2d(
+        context.region,context.space_data.region_3d,p,default=None)
+    ui=_ui_scale(context);color=_COLOR_SECONDARY;arc_color=_COLOR_PREVIEW
+    left,right,margin=_hud_available(context)
+    top=context.region.height-margin
+    label_boxes=[]
+    if _HUD_RECTS.get(_view_key(context)):label_boxes.append(_HUD_RECTS[_view_key(context)])
+    def inside(p):
+        return p is not None and left<=p.x<=right and margin<=p.y<=top
+    def line(a,b,c=color):
+        if inside(a) and inside(b):_pixel_polyline([tuple(a),tuple(b)],c,1.25)
+    def text_at(p,text,c):
+        if not inside(p):return
+        _font_setup(0,12*ui)
+        try:
+            w,h=blf.dimensions(0,text)
+            x,y=p.x-w/2,p.y+4*ui
+            box=(x-3*ui,y-3*ui,x+w+3*ui,y+h+3*ui)
+            if box[0]<left or box[2]>right or box[1]<margin or box[3]>top:return
+            if any(box[0]<b[2] and box[2]>b[0] and box[1]<b[3] and box[3]>b[1] for b in label_boxes):return
+            label_boxes.append(box)
+            blf.color(0,*c);blf.position(0,x,y,0);blf.draw(0,text)
+        finally:_font_teardown(0)
+    def dim(a,b,offset,text,c=color):
+        if not inside(a) or not inside(b):return
+        delta=b-a
+        if delta.length<28*ui:return
+        v=delta.normalized();n=Vector((-v.y,v.x));q=a+offset;r=b+offset
+        if not inside(q) or not inside(r):return
+        if offset.length>0:
+            line(a,q,c);line(b,r,c)
+        line(q,r,c)
+        # Small perpendicular drafting ticks instead of large arrow heads.
+        for p in (q,r):line(p-n*4*ui,p+n*4*ui,c)
+        text_at((q+r)*.5,text,c)
+    f=lambda n:dimension_tools.format_context(context,n)
+
+    # Radius, chord and central angle belong to the circular core, not
+    # necessarily the endpoints of optional outer fillets.
+    if d.arc:
+        a=d.arc;start,end,crown,center=map(project,(a.start,a.end,a.crown,a.center))
+        if inside(start) and inside(end):
+            v=end-start
+            if v.length>1e-6:
+                n=Vector((-v.y,v.x)).normalized()
+                if crown is not None and (crown-(start+end)*.5).dot(n)>0:n=-n
+                dim(start,end,n*16*ui,"C "+f(a.chord),arc_color)
+        if inside(center) and inside(crown):
+            line(center,start,arc_color);line(center,end,arc_color)
+            dim(center,crown,Vector((0,0)),"R "+f(a.radius),arc_color)
+            # Draw angle arc along the actual central sweep, including
+            # major arcs; smaller screen spans leave angle in the HUD.
+            r=a.start-a.center
+            axis=r.cross(a.crown-a.center)
+            if axis.length>1e-10 and (crown-center).length>50*ui:
+                from mathutils import Quaternion
+                axis.normalize()
+                points=[project(a.center+Quaternion(axis,math.radians(a.sweep)*i/24)@r*.30)
+                        for i in range(25)]
+                for u,v in zip(points,points[1:]):line(u,v,arc_color)
+                text_at(points[12],f"{a.sweep:.2f}°",arc_color)
+        if inside(start) and inside(end) and inside(crown):
+            dim(project((a.start+a.end)*.5),crown,Vector((0,0)),"D "+f(a.depth),color)
+    # World-axis extents, not local unrotated parameter values.
+    lo,hi=d.low,d.high
+    if d.width>1e-12:
+        a,b=project(lo),project(Vector((hi.x,lo.y,lo.z)))
+        if a is not None and b is not None:dim(a,b,Vector((0,-34*ui)),"X "+f(d.width))
+    if d.height>1e-12:
+        a,b=project(Vector((hi.x,lo.y,lo.z))),project(Vector((hi.x,hi.y,lo.z)))
+        if a is not None and b is not None:dim(a,b,Vector((34*ui,0)),"Y "+f(d.height))
+    if not d.arc and d.start is not None and d.end is not None and d.chord>1e-12:
+        a,b=project(d.start),project(d.end)
+        if a is not None and b is not None:
+            delta=b-a
+            if delta.length>1e-6:
+                n=Vector((-delta.y,delta.x)).normalized()
+                dim(a,b,n*16*ui,"C "+f(d.chord),arc_color)
+
+
 def _draw_2d():
     context = bpy.context
-    if not enabled(context):
+    measure=bool(getattr(_settings(context),"measure_dimensions",False)) and not _modal_active_here(context)
+    if not enabled(context) and not measure:
         _DIM_HIT_RECTS.pop(_view_key(context),None)
         _HUD_RECTS.pop(_view_key(context),None)
         return
@@ -698,6 +795,9 @@ def _draw_2d():
         gpu.state.depth_test_set('NONE')
         modal_here = _modal_active_here(context)
         selected = _selected_semantic_target(context)
+        if measure:
+            _draw_measurements(context)
+            return
         _draw_screen_markers(context, selected, modal_here)
         if modal_here and _STATE.mode != "DIMENSION_EDIT":
             mode = _STATE.mode.replace('_',' ').title() if _STATE.mode else "Place"

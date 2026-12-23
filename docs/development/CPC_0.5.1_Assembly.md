@@ -153,6 +153,43 @@ No new sidebar controls or shortcuts are needed.
   retains both parametric parts. Validation occurs before replacing
   geometry; failed staging restores source data and connectivity.
 
+## Dimensions (Dev 7)
+
+Toggle **CPC: Dimensions** from F3, Object menu or the ruler icon at the
+top of the Profile panel. Select one placed component, custom Bézier,
+committed profile or native Poly/Bézier curve in Object Mode. The active
+selected curve is measured; multi-selection is not aggregated. The
+existing semantic placement/edit HUD temporarily takes precedence during
+modal tools. Turn Dimensions off to restore the previous selected-part HUD.
+
+- Actual authored spline length is integrated from the cubic derivative;
+  it does not depend on viewport tessellation resolution. Poly closing
+  segments are included. World X/Y/Z size uses actual cubic extrema,
+  not control-handle bounds. An open single spline also shows endpoint
+  chord and its world XY angle, planar maximum chord-normal depth and,
+  where relevant, endpoint tangent angle.
+- Verified circular Ovolo, Cavetto and Torus cores show analytic radius,
+  central sweep (including major arcs), chord and depth. Circular length
+  is radius times angle in radians, distinct from the very slightly
+  different native Bézier length. End fillets are included in total
+  spline length and core measurements are explicitly marked. Noncircular,
+  manually modified and nonuniformly scaled cores do not claim a radius.
+- Read-only labels and guide lines are transient GPU/BLF overlays, not
+  saved dimension objects. The HUD retains all values when guides are
+  clipped or too short for an inline label. Only the current active
+  selected geometry is measured; one cached result is invalidated by
+  actual spline controls, metadata or transform changes.
+- Measurement units are independent of construction inputs: Scene, mm,
+  cm, m, decimal inches, feet + fractional inches, or fractional inches.
+  Fraction rounding can use a fixed denominator (any integer 1–256,
+  including 11) or the closest reduced fraction under that maximum.
+  Display rounding never changes geometry. Scene Unit Scale is respected.
+- Shape-key and NURBS curves are not measured; modifiers, bevel, and
+  generated/evaluated surfaces are not included. Only original spline
+  centerlines are measured. The two supplied GPL measurement extensions
+  were references for interactions and annotations, not source copied
+  into CPC.
+
 ## Implementation
 
 Reflection uses the existing authoritative component world matrix and the
@@ -169,11 +206,12 @@ Run from a complete source checkout:
 - `python tests/g3_draw_math.py`
 - `blender -b --factory-startup --python-exit-code 1 --python tests/g9_bezier_integration.py`
 - `blender -b --factory-startup --python-exit-code 1 --python tests/g10_parametric_trim_split.py`
+- `blender -b --factory-startup --python-exit-code 1 --python tests/g11_dimensions_integration.py`
 - `python tools/build_release.py --blender <path-to-blender>`
 
 The revised candidate passes the 65 unit tests, 8 direct-control and
 directional-recipe tests, 14 assembly/angle/UI tests, 19 size-tool integration tests, six draw-math tests,
-eight native Bézier integration tests, and eight parametric Trim/Split tests
+eight native Bézier integration tests, eight parametric Trim/Split tests, and eleven Dimensions tests
 on the available Blender 4.3.2 background runtime, including mirror
 Commit/Reopen/Recommit and reflected packed parameter edits. The signed
 packed-turn regression fails with the old implementation and passes with the

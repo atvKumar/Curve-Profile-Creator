@@ -1,0 +1,153 @@
+"""Read-only component dimensions in the native Blender runtime."""
+import importlib
+import math
+import sys
+import unittest
+from pathlib import Path
+
+import bpy
+from mathutils import Matrix, Vector
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT.parent))
+pkg=importlib.import_module(ROOT.name);pkg.register()
+architecture,library,operators=(importlib.import_module(ROOT.name+"."+n) for n in
+    ("architectural_components","library","operators"))
+
+class Dimensions(unittest.TestCase):
+    def setUp(self):
+        for obj in list(bpy.data.objects):bpy.data.objects.remove(obj,do_unlink=True)
+        self.ctx=bpy.context
+        self.settings=self.ctx.scene.cpc_settings
+        self.settings.build_session_id="g11"
+        self.settings.editing_profile_id=""
+        self.ctx.scene.unit_settings.system='METRIC'
+        self.ctx.scene.unit_settings.scale_length=1.
+    def dimension_module(self):
+        self.assertIn("measure_dimensions",self.settings.bl_rna.properties.keys(),
+                      "Measurement mode has not been implemented")
+        return importlib.import_module(ROOT.name+".dimension_tools")
+    def part(self,kind,params):
+        proxy,parts,_,_=architecture.create_preview(self.ctx,kind,params)
+        operators._remove_part_object(proxy)
+        obj=parts[0];obj["cpc_preview"]=False;obj["cpc_build_session_id"]="g11"
+        architecture.initialise_instance(parts,kind,params)
+        obj.select_set(True);self.ctx.view_layer.objects.active=obj
+        self.ctx.view_layer.update()
+        return obj
+    def test_line_length_includes_world_scale_and_chord_angle(self):
+        obj=self.part("LINE_PROFILE",{"width":.04})
+        obj.matrix_world=Matrix.Translation((1,2,0)) @ Matrix.Rotation(math.pi/3,4,'Z') @ Matrix.Diagonal((2.,2.,2.,1.))
+        self.ctx.view_layer.update()
+        d=self.dimension_module().measure_curve(obj)
+        self.assertAlmostEqual(d.length,.08,places=6)
+        self.assertAlmostEqual(d.width,.04,places=6)
+        self.assertAlmostEqual(d.height,.04*math.sqrt(3),places=6)
+        self.assertAlmostEqual(d.chord,.08,places=6)
+        self.assertAlmostEqual(d.bearing,60,places=4)
+        self.assertIsNone(d.arc)
+    def test_semicircle_radius_sweep_depth_and_actual_spline_length(self):
+        obj=self.part("TORUS_PROFILE",{"width":.04,"arc_depth":.02,"arc_construction_mode":"ARC_DEPTH"})
+        d=self.dimension_module().measure_curve(obj)
+        self.assertAlmostEqual(d.length,.0628406679,places=7) # two standard quarter Bézier curves, not chord length
+        self.assertAlmostEqual(d.width,.04,places=6)
+        self.assertAlmostEqual(d.height,.02,places=6)
+        self.assertAlmostEqual(d.chord,.04,places=6)
+        self.assertAlmostEqual(d.depth,.02,places=6)
+        self.assertAlmostEqual(d.arc.radius,.02,places=6)
+        self.assertAlmostEqual(d.arc.sweep,180.,places=5)
+        self.assertAlmostEqual(d.arc.ideal_length,.0628318531,places=8)
+    def test_filleted_core_arc_is_distinct_from_total_length(self):
+        obj=self.part("TORUS_PROFILE",{"width":.04,"arc_depth":.02,"arc_construction_mode":"ARC_DEPTH",
+                                       "start_enabled":True,"fillet_a":.006,"end_enabled":True,"fillet_b":.004,"equal_fillets":False})
+        d=self.dimension_module().measure_curve(obj)
+        self.assertAlmostEqual(d.length,.0728406679,places=7)
+        self.assertAlmostEqual(d.arc.radius,.02,places=6)
+        self.assertAlmostEqual(d.arc.sweep,180.,places=5)
+        self.assertAlmostEqual(d.arc.chord,.04,places=6)
+        self.assertAlmostEqual(d.arc.depth,.02,places=6)
+        self.assertTrue(d.arc.core_only)
+        self.assertAlmostEqual(d.arc.length,.0628406679,places=7)
+    def test_major_arc_preserves_sweep_under_reflection(self):
+        # chord 20 mm, depth 20 mm => radius 12.5 mm, sweep 253.7398°.
+        obj=self.part("TORUS_PROFILE",{"width":.02,"arc_depth":.02,"arc_construction_mode":"ARC_DEPTH"})
+        obj.matrix_world=Matrix.Diagonal((-2.,2.,2.,1.))
+        self.ctx.view_layer.update()
+        d=self.dimension_module().measure_curve(obj)
+        self.assertAlmostEqual(d.arc.radius,.025,places=6)
+        self.assertAlmostEqual(d.arc.sweep,253.7397953,places=4)
+        self.assertAlmostEqual(d.arc.depth,.04,places=6)
+        self.assertAlmostEqual(d.arc.chord,.04,places=6)
+    def test_quarter_round_and_live_geometry_change(self):
+        obj=self.part("OVOLO_PROFILE",{"width":.02,"height":.02,"arc_construction_mode":"FULLNESS","shape_mode":"CIRCLE"})
+        m=self.dimension_module()
+        d=m.measure_curve(obj)
+        self.assertAlmostEqual(d.arc.radius,.02,places=6)
+        self.assertAlmostEqual(d.arc.sweep,90,places=5)
+        self.assertAlmostEqual(d.length,.031420334,places=7)
+        obj.cpc_arch_width=.04
+        self.ctx.view_layer.update()
+        changed=m.measure_curve(obj)
+        self.assertAlmostEqual(changed.length,.0628406679,places=7)
+        self.assertAlmostEqual(changed.arc.radius,.04,places=6)
+    def test_measurement_values_do_not_change_when_switching_units(self):
+        obj=self.part("TORUS_PROFILE",{"width":.04,"arc_depth":.02})
+        m=self.dimension_module()
+        self.settings.measure_units="MM"
+        before=m.measure_curve(obj)
+        self.assertTrue(any("Sweep  180.00°" in row for row in m.rows(self.ctx,obj,before)))
+        self.settings.measure_units="FRACTION";self.settings.measure_denominator=11
+        after=m.measure_curve(obj)
+        self.assertEqual(before.length,after.length)
+        self.assertTrue(any("″" in row for row in m.rows(self.ctx,obj,after)))
+        self.assertEqual(m.format_value(.0254*(11+15.99/16),"ARCH",denominator=16),"1′ 0″")
+
+    def test_elliptical_and_nonuniform_scaled_arcs_do_not_claim_radius(self):
+        obj=self.part("TORUS_PROFILE",{"width":.04,"height":.012,"shape_mode":"ELLIPSE",
+                                       "arc_construction_mode":"FULLNESS","fullness":1.})
+        self.assertIsNone(self.dimension_module().measure_curve(obj).arc)
+        obj=self.part("TORUS_PROFILE",{"width":.04,"arc_depth":.02})
+        obj.scale=(2,1,1);self.ctx.view_layer.update()
+        d=self.dimension_module().measure_curve(obj)
+        self.assertIsNone(d.arc);self.assertAlmostEqual(d.width,.08,places=6)
+    def test_modified_authored_controls_do_not_report_stale_radius(self):
+        obj=self.part("TORUS_PROFILE",{"width":.04,"arc_depth":.02})
+        points=obj.data.splines[0].bezier_points
+        points[1].handle_left_type='FREE'
+        points[1].handle_left.x+=.002
+        self.assertIsNone(self.dimension_module().measure_curve(obj).arc)
+    def test_poly_cyclic_closed_length_and_bounds(self):
+        c=bpy.data.curves.new("Square",'CURVE');c.dimensions='3D'
+        s=c.splines.new('POLY');s.points.add(3)
+        for p,v in zip(s.points,[(0,0,0,1),(.03,0,0,1),(.03,.04,0,1),(0,.04,0,1)]):p.co=v
+        s.use_cyclic_u=True
+        obj=bpy.data.objects.new("Square",c);self.ctx.collection.objects.link(obj)
+        d=self.dimension_module().measure_curve(obj)
+        self.assertAlmostEqual(d.length,.14,places=6)
+        self.assertAlmostEqual(d.width,.03,places=6)
+        self.assertAlmostEqual(d.height,.04,places=6)
+        self.assertIsNone(d.chord)
+    def test_units_custom_denominator_and_scene_scale(self):
+        m=self.dimension_module()
+        self.assertEqual(m.format_value(.0254*3/11,"FRACTION",denominator=11),'3/11″')
+        self.assertEqual(m.format_value(.0254*3/11,"FRACTION",denominator=64,best_fraction=True),'3/11″')
+        self.assertEqual(m.format_value(.0254*13.5,"ARCH",denominator=16),'1′ 1 1/2″')
+        self.assertEqual(m.format_value(.0254*1.25,"INCH"),'1.250″')
+        self.assertEqual(m.format_value(.0254,"MM"),'25.40 mm')
+        self.settings.measure_units="MM"
+        self.ctx.scene.unit_settings.scale_length=.01
+        self.assertEqual(m.format_context(self.ctx,1.),'10.00 mm')
+    def test_toggle_read_only_and_registered(self):
+        obj=self.part("LINE_PROFILE",{"width":.04})
+        self.dimension_module()
+        original=obj.data.as_pointer(),tuple(obj.matrix_world.translation),obj.id_properties_ensure().to_dict()
+        self.settings.measure_dimensions=False
+        self.assertEqual(bpy.ops.cpc.dimensions(),{'FINISHED'})
+        self.assertTrue(self.settings.measure_dimensions)
+        self.assertEqual(bpy.ops.cpc.dimensions(),{'FINISHED'})
+        self.assertFalse(self.settings.measure_dimensions)
+        self.assertEqual(original,(obj.data.as_pointer(),tuple(obj.matrix_world.translation),obj.id_properties_ensure().to_dict()))
+
+result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Dimensions))
+pkg.unregister()
+if not result.wasSuccessful():raise SystemExit(1)

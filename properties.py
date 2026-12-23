@@ -732,7 +732,7 @@ def _update_parametric_part_defaults(self, _context):
 def _update_viewport_guides(self, context):
     try:
         from . import viewport_overlay
-        if bool(getattr(self, "viewport_guides", True)):
+        if bool(getattr(self, "viewport_guides", True)) or bool(getattr(self,"measure_dimensions",False)):
             viewport_overlay.ensure_handlers()
         else:
             viewport_overlay.remove_handlers()
@@ -819,6 +819,29 @@ class CPC_PG_Settings(PropertyGroup):
         name="Viewport Guides",
         description="Show CPC transient anchor, HUD and snap-intent overlays in the 3D Viewport",
         default=True,
+        update=_update_viewport_guides,
+    )
+
+    measure_dimensions: BoolProperty(
+        name="Dimensions", default=False, options={'SKIP_SAVE'},
+        description="Show read-only measurements of the active curve",
+        update=_update_viewport_guides,
+    )
+    measure_units: EnumProperty(
+        name="Dimension Units", default='SCENE', update=_update_viewport_guides,
+        items=(('SCENE',"Scene","Use Blender scene units"),
+               ('MM',"mm","Millimetres"),('CM',"cm","Centimetres"),('M',"m","Metres"),
+               ('INCH',"Inches","Decimal inches"),('ARCH',"Feet + Inches","Architectural feet and fractional inches"),
+               ('FRACTION',"Fractional Inches","Inches as mixed fractions")),
+    )
+    measure_fraction_mode: EnumProperty(
+        name="Fraction Rounding", default='FIXED', update=_update_viewport_guides,
+        items=(('FIXED',"Fixed","Round to the specified denominator"),
+               ('BEST',"Best Fraction","Closest reduced fraction within the maximum denominator")),
+    )
+    measure_denominator: IntProperty(
+        name="Denominator", default=16, min=1, max=256,
+        description="Fixed or maximum fractional inch denominator; display only",
         update=_update_viewport_guides,
     )
 
