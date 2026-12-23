@@ -118,14 +118,40 @@ floating-point precision), the new control point is selected for Tab into
 native Edit Mode, and radius/tilt/weight are interpolated. Adjacent native
 handle types may switch to FREE to keep exact coordinates. Ordinary open
 and cyclic Bézier splines and CPC custom construction parts are supported.
-Parametric CPC parts and committed profiles are not edited directly:
-reopen a committed profile and select the relevant custom part. Detach
+Committed profiles are not edited directly: reopen the profile and select
+the relevant part. The Dev 6 contextual mode below supports parametric parts. Detach
 hosted midpoint connections before subdivision, since their legacy
 sampling-based attachment frames can change with knot distribution.
 Linked/shared data, shape keys and modified curves are rejected. No
 new sidebar controls or persistent recipe fields are introduced. The
 attached GPL Spline extension informed gesture design only; CPC's
 implementation is independent.
+
+## Parametric Trim and Split (Dev 6)
+
+In Object Mode select one placed component in the current Build/Edit
+session. F3 > CPC: Insert Curve Point opens a contextual point picker.
+For native/custom Bézier splines, the existing exact insertion behavior
+is unchanged. For supported parametric parts, press T (Trim) or S
+(Split), hover the curve, and click the highlighted point. Esc cancels.
+No new sidebar controls or shortcuts are needed.
+
+- Trim retains the farther endpoint and shortens the part to the picked
+  point. The nearer endpoint must first be detached if connected.
+- Split retains both outer endpoints, preserves their junctions, and
+  creates a new tangent junction between two editable components.
+  A Torus is split into two Ovolos, including its existing crown anchor.
+- Line and circular Ovolo, Cavetto and Torus are supported. Circular
+  pieces retain the analytic radius using chord and arc-depth parameters;
+  the new cubic approximation may differ slightly from the original.
+  A noncircular Fullness-mode Torus can split/trim at its crown with
+  exactly equivalent quarter-conic geometry. Arbitrary noncircular
+  cuts, compound profiles, optional end extensions, modified/shared
+  curves and components hosting midpoint connections are rejected.
+- Component identity is retained for the original/left piece; a split
+  creates one new component ID. No recipe-schema change. Commit/Reopen
+  retains both parametric parts. Validation occurs before replacing
+  geometry; failed staging restores source data and connectivity.
 
 ## Implementation
 
@@ -142,11 +168,12 @@ Run from a complete source checkout:
 - `blender -b --factory-startup --python-exit-code 1 --python tests/g8_size_integration.py`
 - `python tests/g3_draw_math.py`
 - `blender -b --factory-startup --python-exit-code 1 --python tests/g9_bezier_integration.py`
+- `blender -b --factory-startup --python-exit-code 1 --python tests/g10_parametric_trim_split.py`
 - `python tools/build_release.py --blender <path-to-blender>`
 
 The revised candidate passes the 65 unit tests, 8 direct-control and
 directional-recipe tests, 14 assembly/angle/UI tests, 19 size-tool integration tests, six draw-math tests,
-and eight native Bézier integration tests
+eight native Bézier integration tests, and eight parametric Trim/Split tests
 on the available Blender 4.3.2 background runtime, including mirror
 Commit/Reopen/Recommit and reflected packed parameter edits. The signed
 packed-turn regression fails with the old implementation and passes with the

@@ -6,11 +6,11 @@ parameter schema changes, or conversion to a sampled polyline.
 import math
 
 import bpy
-from bpy.props import FloatProperty, IntProperty
+from bpy.props import EnumProperty, FloatProperty, IntProperty
 from bpy_extras import view3d_utils
 from mathutils import Vector
 
-from . import connected_transforms, draw_geometry, junctions, viewport_overlay
+from . import connected_transforms, draw_geometry, junctions, parametric_point_tools, viewport_overlay
 
 _OWNER = "INSERT_CURVE_POINT"
 
@@ -163,9 +163,22 @@ def closest_parameter(controls,project,pixel,steps=40):
     return best
 
 
-def pick_point(obj,project,pixel,max_distance=12.):
+def pick_point(obj,project,pixel,max_distance=12.,allow_internal=False):
     best=None
     matrix=obj.matrix_world
+    # Parametric components may have authored interior anchors (e.g. a
+    # Torus crown) that are valid trim/split targets, unlike insertion.
+    if allow_internal:
+        for si,spline in enumerate(obj.data.splines):
+            if spline.type!='BEZIER' or spline.use_cyclic_u:continue
+            for i in range(1,len(spline.bezier_points)-1):
+                world=matrix @ spline.bezier_points[i].co
+                screen=project(world)
+                if screen is None:continue
+                distance=(screen-pixel).length_squared
+                if distance<=6.**2 and (best is None or distance<best[0]):
+                    best=(distance,si,i-1,1.,world)
+        if best is not None:return best
     for si,spline in enumerate(obj.data.splines):
         if spline.type!='BEZIER':continue
         points=spline.bezier_points
@@ -195,9 +208,15 @@ def pick_point(obj,project,pixel,max_distance=12.):
 class CPC_OT_InsertCurvePoint(bpy.types.Operator):
     bl_idname="cpc.insert_curve_point"
     bl_label="CPC: Insert Curve Point"
-    bl_description="Click a Bézier span to insert an editable point without changing its shape"
+    bl_description="Insert a Bézier point, or trim/split a supported parametric CPC component"
     bl_options={'REGISTER','UNDO'}
 
+    action: EnumProperty(items=[
+        ('INSERT','Insert','Subdivide an authored Bézier span'),
+        ('CHOOSE','Choose','Choose Trim or Split'),
+        ('TRIM','Trim','Trim the nearer endpoint to the picked point'),
+        ('SPLIT','Split','Split into two editable CPC components')],
+        default='INSERT',options={'HIDDEN','SKIP_SAVE'})
     spline_index: IntProperty(default=-1,options={'HIDDEN','SKIP_SAVE'})
     segment_index: IntProperty(default=-1,options={'HIDDEN','SKIP_SAVE'})
     parameter: FloatProperty(default=.5,min=0.,max=1.,options={'HIDDEN','SKIP_SAVE'})
@@ -216,7 +235,13 @@ class CPC_OT_InsertCurvePoint(bpy.types.Operator):
     def invoke(self,context,event):
         try:
             obj=context.object
-            _validate_object(obj)
+            self._parametric=bool(obj and obj.get("cpc_part") and obj.get("cpc_parametric"))
+            if self._parametric:
+                parametric_point_tools.component_parameters(context,obj)
+                if self.action not in {'TRIM','SPLIT'}:self.action='CHOOSE'
+            else:
+                _validate_object(obj)
+                self.action='INSERT'
             if context.area is None or context.area.type!='VIEW_3D':
                 raise ValueError("Run in the 3D Viewport")
             region=next((r for r in context.area.regions if r.type=='WINDOW'),None)
@@ -228,21 +253,29 @@ class CPC_OT_InsertCurvePoint(bpy.types.Operator):
         self._area_ptr=context.area.as_pointer()
         self._region_ptr=region.as_pointer()
         self._hit=None
-        viewport_overlay.begin_modal(_OWNER,title="Insert Curve Point",mode="INSERT",
+        viewport_overlay.begin_modal(_OWNER,title="Insert Curve Point",mode=self.action,
                                       area_ptr=self._area_ptr,region_ptr=self._region_ptr)
-        viewport_overlay.update_modal(lines=["Hover the curve • Click to insert • Esc Cancel"])
-        context.workspace.status_text_set("Insert Curve Point | Hover curve • Click Insert • Esc Cancel")
+        hint="T Trim • S Split • Esc Cancel" if self._parametric else "Hover curve • Click Insert • Esc Cancel"
+        viewport_overlay.update_modal(lines=[hint])
+        context.workspace.status_text_set("Insert Curve Point | "+hint)
         context.window_manager.modal_handler_add(self)
         return {'RUNNING_MODAL'}
 
     def execute(self,context):
         try:
-            insert_point(context.object,self.spline_index,self.segment_index,self.parameter)
+            if self.action in {'TRIM','SPLIT'}:
+                if self.spline_index!=0:raise ValueError("Choose a component span")
+                obj=context.object
+                operation=parametric_point_tools.plan(context,obj,self.segment_index,self.parameter,self.action)
+                parametric_point_tools.apply_plan(context,obj,operation)
+            elif self.action=='INSERT':
+                insert_point(context.object,self.spline_index,self.segment_index,self.parameter)
+            else:raise ValueError("Choose Trim or Split")
         except (ValueError,RuntimeError) as exc:
             self.report({'ERROR'},str(exc));return {'CANCELLED'}
         context.view_layer.update()
         viewport_overlay.tag_redraw_all(context)
-        self.report({'INFO'},"Inserted Bézier point")
+        self.report({'INFO'},{"INSERT":"Inserted Bézier point","TRIM":"Trimmed component","SPLIT":"Split component"}[self.action])
         return {'FINISHED'}
 
     def modal(self,context,event):
@@ -257,8 +290,12 @@ class CPC_OT_InsertCurvePoint(bpy.types.Operator):
             self._cleanup(context);return {'CANCELLED'}
         if event.type in {'MIDDLEMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE','TRACKPADPAN','TRACKPADZOOM'}:
             return {'PASS_THROUGH'}
+        choosing=self._parametric and event.type in {'T','S'} and event.value=='PRESS'
+        if choosing:
+            self.action='TRIM' if event.type=='T' else 'SPLIT'
+            context.workspace.status_text_set("Insert Curve Point | T Trim • S Split • Esc Cancel")
         click=event.type=='LEFTMOUSE' and event.value=='PRESS'
-        if not click and event.type not in {'MOUSEMOVE','INBETWEEN_MOUSEMOVE'}:
+        if not click and not choosing and event.type not in {'MOUSEMOVE','INBETWEEN_MOUSEMOVE'}:
             return {'RUNNING_MODAL'}
         x,y=event.mouse_x-region.x,event.mouse_y-region.y
         inside=0<=x<region.width and 0<=y<region.height
@@ -269,13 +306,33 @@ class CPC_OT_InsertCurvePoint(bpy.types.Operator):
             self._hit=None
         else:
             rv3d=context.space_data.region_3d
-            self._hit=pick_point(obj,lambda p:view3d_utils.location_3d_to_region_2d(region,rv3d,p),Vector((x,y)))
-        if click and self._hit:
+            self._hit=pick_point(obj,lambda p:view3d_utils.location_3d_to_region_2d(region,rv3d,p),Vector((x,y)),allow_internal=self._parametric)
+        marker=self._hit[-1] if self._hit else None
+        valid=bool(self._hit)
+        if self._parametric:
+            hint="T Trim • S Split • Esc Cancel"
+            if self.action=='CHOOSE':
+                valid=False;detail="Choose Trim or Split"
+            elif self._hit:
+                try:
+                    _,_,segment,t,_=self._hit
+                    operation=parametric_point_tools.plan(context,obj,segment,t,self.action)
+                    parametric_point_tools._check_trim_connection(obj,operation.trimmed_end)
+                    marker=obj.matrix_world @ operation.point
+                    detail=("Click Split" if self.action=='SPLIT' else
+                            "Click Trim "+("Start" if operation.trimmed_end==0 else "End"))
+                except (ValueError,RuntimeError) as exc:
+                    valid=False;detail=str(exc)
+            else:detail="Hover component — "+self.action.title()
+            lines=[detail,hint]
+        else:
+            lines=["Click to insert • Esc Cancel" if self._hit else "Hover a Bézier span • Esc Cancel"]
+        if click and valid:
             _,self.spline_index,self.segment_index,self.parameter,_=self._hit
             self._cleanup(context)
             return self.execute(context)
-        viewport_overlay.update_modal(lines=["Click to insert • Esc Cancel" if self._hit else "Hover a Bézier span • Esc Cancel"],
-             snap_world=self._hit[-1] if self._hit else None,snap_kind="ENDPOINT" if self._hit else "")
+        viewport_overlay.update_modal(lines=lines,mode=self.action,
+             snap_world=marker,snap_kind="ENDPOINT" if marker is not None else "")
         return {'RUNNING_MODAL'}
 
 
