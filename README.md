@@ -1,12 +1,21 @@
-# Curve Profile Creator 0.5.0
+# Curve Profile Creator 0.5.1
 
 Curve Profile Creator (CPC) is a Blender Extension for constructing, editing, committing, saving, reusing and sweeping architectural profile curves. It combines semantic architectural geometry and native Bézier editing with Blender's native bevel-object sweep.
 
-**Compatibility:** Blender 5.2.0 or newer; maintainer production workflow validated on Blender 5.3. Release packaging and clean-install verification remain separate gates.
+**Compatibility:** Blender 5.2.0 or newer; the 0.5.0 production workflow was validated on Blender 5.3. The 0.5.1 candidate has automated background regression coverage; interactive supported-version and clean-install verification remain release gates.
 
 **Data compatibility:** Recipe schema 13 (reads 11–13), .cpcprofile format 2 (reads 1–2), transform schema 1.
 
-## What's new in 0.5.0
+## What's new in 0.5.1
+
+- Duplicate, flip, mirror and detach individual components or open chains; use native Blender transforms to fine-tune placement.
+- Set custom fillet angles while placing or editing, with precise angular adjustment.
+- Hidden F3 commands: CPC: Paste Polygon Size (Shift+Alt+P) and CPC: Fit Profile to Size (Shift+Alt+F) for pasted dimensions and proportion-preserving component/profile fitting.
+- Draw Profile supports click-drag Bézier handles; CPC: Insert Curve Point supports native span insertion and explicit parametric Trim/Split on supported components.
+- Live read-only drafting dimensions: actual spline length, width/height rulers, verified circle radius and sweep, and junction angles. Choose Included (default), Turn or Both; choose metric, decimal or fractional imperial display. A nonzero value below fractional precision is shown as less than the smallest available fraction. Dimensions respect Blender Scene Unit Scale.
+- Multi-selection summary includes each selected curve and the unrounded total spline length, with header-safe display placement.
+
+## Highlights from 0.5.0
 
 - Architectural component catalogue with optional end fillets, optical Scotia, configurable steps and linked quirks.
 - Native drawing, Auto Place, tangent repeat, contextual dimension editing and semantic transforms.
@@ -27,6 +36,18 @@ Install the built extension ZIP via Blender Preferences → Get Extensions → I
 4. Use native Bézier Edit Mode to shape freeform sections. Existing Blender Bézier sections can also be adopted.
 5. Commit Profile. Preserve Bézier retains native control points and handles; sampled commit is available separately.
 6. Edit Active Profile and Recommit to revise a committed parametric profile without replacing its object identity.
+
+### Dimensions
+
+Enable the ruler icon at the top of the Profile sidebar (or F3 → CPC: Dimensions).
+Select one curve for its length and optional W/H and junction dimensions, or
+select multiple curves for a list and combined length. Junction **Included**
+uses the angle between adjoining rays (180° at a smooth continuation);
+**Turn** uses the change of direction (0° at a smooth continuation).
+**Both** shows the two supplementary sectors except where both readings
+are 90°. This does not change the central sweep of a circular core.
+Check Scene Properties → Units → Unit Scale if physical readings differ from
+the expected model size. Switching display units never rescales geometry.
 
 ## Library
 

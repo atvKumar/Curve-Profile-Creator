@@ -842,7 +842,7 @@ def _draw_measurements(context):
                 coords.extend(((u[0],u[1],0.),(v[0],v[1],0.)))
             if coords:_draw_lines(coords,color,width)
         if settings.measure_show_junctions:
-            for i,g in enumerate(dimension_tools.junction_geometry(context,obj,parts)):
+            for i,g in enumerate(dimension_tools.junction_display_geometry(context,obj,parts)):
                 pp=project(g.point)
                 # Projection of actual incoming/outgoing tangent directions.
                 extent=max(d.width,d.height,d.thickness,1e-6)*.1
@@ -851,13 +851,13 @@ def _draw_measurements(context):
                 text=f"{g.degrees:.2f}°"
                 angle=None
                 if pp is not None and pa is not None and pb is not None:
-                    old_angle=previous_guides.get(("angle",i))
+                    old_angle=previous_guides.get(("angle",i,g.convention))
                     angle=dimension_layout.place_angle(tuple(pp),tuple(pa-pp),tuple(pb-pp),
                         text_size(text),view,paths,scale=ui,reserved=reserved,
                         preferred_radius=old_angle.radius if old_angle else None)
                 if angle is None:
-                    labels.append(g.label+"  "+text);continue
-                guides[("angle",i)]=angle
+                    labels.append(dimension_tools.junction_display_label(context,g)+"  "+text);continue
+                guides[("angle",i,g.convention)]=angle
                 color=_COLOR_PRIMARY
                 for ray in angle.rays:stroke(ray,color,1.)
                 stroke(angle.arc,color,1.5)

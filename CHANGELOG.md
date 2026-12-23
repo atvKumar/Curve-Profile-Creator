@@ -1,6 +1,6 @@
 # Curve Profile Creator — Changelog
 
-## 0.5.1 — Component assembly (development candidate)
+## 0.5.1 — Component assembly and precision drafting
 
 - Duplicate selected CPC components independently; expand packed components and retain internal junctions.
 - Flip X/Y at the active Edit Anchor, or Mirror X/Y to create and join a reflected open chain.
@@ -15,6 +15,7 @@
 - Dev 8: direct spline-length callouts replace curved-component X/Y, chord and depth labels. Circular curves retain radius and sweep; straight parts show actual length and angle. Attached CPC neighbours inform outside placement; projected path collision checks and viewport-aware fallback preserve readability without scene annotations.
 - Dev 9: optional W/H and relative junction-angle readouts, including integrated fillets and hosted joints. Multiple selected curves show a component list and unrounded total spline length. Upper-right-biased annotation placement retains a legal previous location using clearance hysteresis and docks the readout when space is tight.
 - Dev 10: optional W/H are ruler lines with extension ticks and inline units; optional junction turns use projected tangent arcs (zero-angle ticks). Sticky guide placement and clearance-aware fallback preserve readability. Upper-right single/multi-selection cards reserve a header-safe top margin.
+- Final point-update candidate: nonzero measurements are no longer displayed as zero. Fractional dimensions below the chosen rounding precision indicate the smallest available fraction; decimal and Scene modes use additional significant digits when necessary. Scene Unit Scale is applied once to world measurements. Junction angles offer Included (default), Turn, or Both, with actual supplementary tangent rays, duplicate right angles suppressed, and internal corner angles on stepped, grooved, compound and native curves. Smooth cubic subdivisions are not labelled as corners; explicit fillet and connected-endpoint angles remain available.
 - Development milestone: direct external reference snapping and supported-version validation pending.
 
 ## 0.5.0 — Release preparation (feature-frozen)

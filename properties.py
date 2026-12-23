@@ -834,11 +834,18 @@ class CPC_PG_Settings(PropertyGroup):
     )
     measure_show_junctions: BoolProperty(
         name="Junction Angles", default=False,
-        description="Show relative turns at connected endpoints and internal fillets (0 degrees is tangent)",
+        description="Show angles at connected endpoints, fillets and internal corners",
         update=_update_viewport_guides,
+    )
+    measure_angle_mode: EnumProperty(
+        name="Angle Mode", default='INCLUDED', update=_update_viewport_guides,
+        items=(('INCLUDED',"Included","Angle between the two adjoining tangent rays (180 degrees for smooth continuation)"),
+               ('TURN',"Turn","Change in tangent direction (0 degrees for smooth continuation)"),
+               ('BOTH',"Both","Show the included and tangent-turn angles")),
     )
     measure_units: EnumProperty(
         name="Dimension Units", default='SCENE', update=_update_viewport_guides,
+        description="Display only; physical lengths use the Blender scene Unit Scale",
         items=(('SCENE',"Scene","Use Blender scene units"),
                ('MM',"mm","Millimetres"),('CM',"cm","Centimetres"),('M',"m","Metres"),
                ('INCH',"Inches","Decimal inches"),('ARCH',"Feet + Inches","Architectural feet and fractional inches"),

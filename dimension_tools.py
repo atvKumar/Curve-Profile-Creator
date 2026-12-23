@@ -13,7 +13,7 @@ import math
 import bpy
 from mathutils import Vector
 
-from . import interaction_units, primitive_geometry
+from . import primitive_geometry
 
 # 8-point Gauss-Legendre quadrature, adaptively subdivided at difficult
 # cubic spans. Integrate the speed of the actual cubic, not sampled chords.
@@ -219,19 +219,30 @@ def _fraction(inches,denominator,best_fraction):
 
 def format_value(metres,mode,denominator=16,best_fraction=False):
     """Unit display only: never round the authored component itself."""
-    if mode=="MM":return f"{metres*1000:.2f} mm"
-    if mode=="CM":return f"{metres*100:.3f} cm"
-    if mode=="M":return f"{metres:.5f} m"
+    def decimal(value,precision,suffix):
+        text=f"{value:.{precision}f}"
+        if value and float(text)==0.:
+            # Preserve the usual drafting precision until it would hide a
+            # real, nonzero measurement; then use three significant digits.
+            text=f"{value:.3g}"
+        return text+suffix
+    if mode=="MM":return decimal(metres*1000,2," mm")
+    if mode=="CM":return decimal(metres*100,3," cm")
+    if mode=="M":return decimal(metres,5," m")
     inches=metres/.0254
-    if mode=="INCH":return f"{inches:.3f}″"
+    if mode=="INCH":return decimal(inches,3,"″")
     if mode in {"ARCH","FRACTION"}:
         whole,f=_fraction(inches,denominator,best_fraction)
+        if inches and whole==0 and not f:
+            d=max(1,int(denominator))
+            threshold=f"1/{d}" if d>1 else "1"
+            return ("< " if inches>0 else "> -")+threshold+"″"
         sign="-" if inches<0 and (whole or f) else ""
         feet,whole=divmod(whole,12) if mode=="ARCH" else (0,whole)
         text=f"{whole} {f.numerator}/{f.denominator}" if whole and f else (
               f"{f.numerator}/{f.denominator}" if f else str(whole))
         return f"{sign}{feet}′ {text}″" if feet else f"{sign}{text}″"
-    return interaction_units.format_metric(metres)
+    return decimal(metres*1000,2," mm") if abs(metres)<1. else decimal(metres,4," m")
 
 
 def format_context(context,value):
@@ -240,8 +251,13 @@ def format_context(context,value):
     metres=value*(units.scale_length if units.system!='NONE' else 1.)
     mode=settings.measure_units
     if mode=="SCENE" and units.system!='NONE':
-        try:return bpy.utils.units.to_string(units.system,'LENGTH',metres,precision=5,split_unit=True)
+        try:
+            text=bpy.utils.units.to_string(units.system,'LENGTH',metres,precision=5,split_unit=True)
+            # Blender's native formatter can also underflow to "0 m".
+            # Keep its normal unit choices, but not a false zero.
+            if not metres or any(c in "123456789" for c in text):return text
         except (ValueError,TypeError):pass
+        mode="INCH" if units.system=='IMPERIAL' else "MM"
     return format_value(metres,mode,settings.measure_denominator,settings.measure_fraction_mode=='BEST')
 
 
@@ -366,6 +382,7 @@ class JunctionMeasure:
     point: Vector
     incoming: Vector
     outgoing: Vector
+    convention: str = "TURN"
 
 
 def junction_geometry(context,obj,parts=None):
@@ -380,17 +397,36 @@ def junction_geometry(context,obj,parts=None):
         result.append(JunctionMeasure(label,angle,point.copy(),a,b))
     try:spans,_,ends=_controls(obj)
     except ValueError:return result
-    if ends is None:return result
+    # Examine adjacent spans within each spline: a corner can also exist
+    # inside a single semantic component (step, groove, rebate, etc.).
+    # Do not mistake the smooth subdivision of an arc for a new junction.
+    p={}
     if obj.get("cpc_parametric") and obj.get("cpc_primitive_id")=="SEMANTIC_PATH":
         try:p=json.loads(obj.get("cpc_parameters","{}"))
         except (ValueError,TypeError):p={}
-        matrix=obj.matrix_world.to_3x3()
-        def between(i,label):
-            a=_span_tangent(spans[i],1);b=_span_tangent(spans[i+1],0)
-            add(label,obj.matrix_world @ spans[i][3],
-                matrix @ a if a is not None else None,matrix @ b if b is not None else None)
-        if len(spans)>=2 and p.get("start_enabled"):between(0,"Start fillet")
-        if len(spans)>=2 and p.get("end_enabled"):between(len(spans)-2,"End fillet")
+    matrix=obj.matrix_world.to_3x3()
+    offset=0;corner=0
+    for spline in obj.data.splines:
+        n=len(spline.bezier_points if spline.type=='BEZIER' else spline.points)
+        closed=spline.use_cyclic_u and n>1
+        count=n if closed else max(0,n-1)
+        for i in range(count if closed else max(0,count-1)):
+            left=spans[offset+i];right=spans[offset+(i+1)%count]
+            a=_span_tangent(left,1);b=_span_tangent(right,0)
+            u=matrix@a if a is not None else None
+            v=matrix@b if b is not None else None
+            angle=_turn(u,v)
+            if angle is None:continue
+            labels=[]
+            if ends is not None:
+                if i==0 and p.get("start_enabled"):labels.append("Start fillet")
+                if i==count-2 and p.get("end_enabled"):labels.append("End fillet")
+            if not labels and angle>.1:
+                corner+=1;labels.append(f"Corner {corner}")
+            for label in labels:
+                add(label,obj.matrix_world@left[3],u,v)
+        offset+=count
+    if ends is None:return result
     if not obj.get("cpc_part"):return result
     parts=connected_parts(context,obj) if parts is None else parts
     others=[p for p in parts if p!=obj]
@@ -420,8 +456,37 @@ def junction_geometry(context,obj,parts=None):
 
 
 def junction_angles(context,obj,parts=None):
-    """Numerical readout uses the same geometry as the angular guide."""
+    """Raw tangent turns; stable measurement API independent of display."""
     return [(g.label,g.degrees) for g in junction_geometry(context,obj,parts)]
+
+
+def junction_display_geometry(context,obj,parts=None):
+    """Choose actual rays for the turn and/or its supplementary angle.
+
+    For the included angle the first ray points back into the incoming
+    component rather than continuing its tangent past the junction.
+    Hosted junctions use the acute tangent-line turn (as before), with
+    its supplementary sector supplied by the same canonical ray pair.
+    """
+    mode=context.scene.cpc_settings.measure_angle_mode
+    result=[]
+    for g in junction_geometry(context,obj,parts):
+        included=180.-g.degrees
+        if mode in {'INCLUDED','BOTH'}:
+            result.append(JunctionMeasure(g.label,included,g.point,-g.incoming,g.outgoing,"INCLUDED"))
+        # At 90 degrees both measurements have the same visible reading.
+        # Prefer the actual included rays and omit the duplicated value.
+        if mode=='TURN' or (mode=='BOTH' and f"{g.degrees:.2f}"!=f"{included:.2f}"):
+            result.append(g)
+    return result
+
+
+def junction_display_label(context,g):
+    """Numeric fallback is unambiguous when both sectors are requested."""
+    label=g.label
+    if context.scene.cpc_settings.measure_angle_mode=='BOTH':
+        label+=" ("+("included" if g.convention=="INCLUDED" else "turn")+")"
+    return label
 
 
 def _optional_rows(context,obj,d,parts=None):
@@ -434,8 +499,8 @@ def _optional_rows(context,obj,d,parts=None):
     if settings.measure_show_junctions:
         # Preserve all distinct neighbour angles on a branched endpoint.
         groups={}
-        for label,angle in junction_angles(context,obj,parts):
-            groups.setdefault(label,[]).append(angle)
+        for g in junction_display_geometry(context,obj,parts):
+            groups.setdefault(junction_display_label(context,g),[]).append(g.degrees)
         for label,angles in groups.items():
             result.append(label+"  "+", ".join(f"{a:.2f}°" for a in angles))
     return result

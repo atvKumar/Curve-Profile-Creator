@@ -273,6 +273,50 @@ overlapping header/tool-header region, so the multi-selection total
 is not drawn underneath Blender's menu. Guides clip to the same safe
 viewport. GPU drawing batches each angular polyline.
 
+## Point-release precision and angular conventions
+
+The reported fractional display issue was reproduced on a 30 mm chord
+Ovolo with a custom end extension and a reflected/rotated matrix.
+At a scene Unit Scale of 0.0254, nonzero measured world values of
+0.0526982 BU width, 0.0196708 BU height, and 0.0212452 BU core radius
+previously formatted as 1/16", 0", and 0" respectively. At an even smaller
+scene scale, the old decimal and native Scene formats also underflowed to
+zero. The actual spline bounds and radius remained nonzero and unchanged.
+The original screenshot does not establish the user's actual Unit Scale;
+the reproduction demonstrates the formatting failure without assuming
+that the user's source scene is configured identically.
+
+Continue to measure authored world geometry, convert to physical metres
+using Scene Unit Scale once, and format only the final display. When
+fractional rounding yields zero for a real positive dimension, show
+`< 1/denominator"` instead. Decimal modes retain normal precision except
+when that would round to zero; then show three significant digits.
+Native Scene formatting falls back to precise metric/inch formatting
+when it would otherwise show zero. True zeros stay zero.
+
+The new angle mode defaults to Included: the incoming ray is reversed
+back into the adjoining component and the sweep is 180° minus the
+unsigned tangent turn. Turn preserves the old reading; Both shows the
+two supplementary sectors unless they display the same 90° value.
+For a 139.14° turn, the actual included arc reads 40.86°. Hosted joints
+retain their acute tangent-line turn convention; the supplementary
+sector uses that same canonical ray pair. Central circular sweep is
+unchanged. Internal corners are also measured for semantic and native
+Bezier/Poly splines, including cyclic ones, while smooth subdivisions
+(turns no greater than 0.1°) are omitted. Explicit fillet and connected
+endpoint readings are kept even at smooth joins. Separate splines are
+never treated as joined.
+
+Validation includes all 13 visible components, each with and without
+fillets, at identity, rotated/reflected uniform scale, and nonuniform
+scale (78 actual generated component configurations). Independent dense
+Bernstein samples check true length and extents. A six-component
+connected line/ovolo/cavetto/torus/cyma/step profile checks known
+angles of 0°, 45°, 139.14°, 90° and 15°, their supplementary sectors,
+projected angle-guide planning, and total length after rigid reflection.
+A closed poly and custom native Bezier multi-spline fixture checks
+corner discovery and prevents spurious cross-spline angles.
+
 ## Implementation
 
 Reflection uses the existing authoritative component world matrix and the
@@ -294,13 +338,25 @@ Run from a complete source checkout:
 
 The revised candidate passes the 65 unit tests, 8 direct-control and
 directional-recipe tests, 14 assembly/angle/UI tests, 19 size-tool integration tests, six draw-math tests,
-eight native Bézier integration tests, eight parametric Trim/Split tests, eighteen Dimensions tests, and fourteen exterior-placement/drafting unit tests
+eight native Bézier integration tests, eight parametric Trim/Split tests, twenty-six Dimensions tests, and fourteen exterior-placement/drafting unit tests
 on the available Blender 4.3.2 background runtime, including mirror
 Commit/Reopen/Recommit and reflected packed parameter edits. The signed
 packed-turn regression fails with the old implementation and passes with the
 fix. This is not supported-version certification; interactive Blender 5.2 and
 5.3, normal/UV and sweep regression testing are required before release.
 Check the existing profile optimization and export workflows as well.
+
+Point-release candidate verification: 191 unique automated tests passed
+on the available Blender 4.3.2 runtime, plus validation/build/validation
+of the packaged ZIP. Loaded the extracted package for older installed
+extension smoke probes: G5 sweep pipeline passed; G6 optimization
+copy isolation, override, rebuild, placement and native resolution
+passed. G1's `UILayout.template_icon` assertion is unavailable on
+this older runtime, and G6's UV comparison reported 6 shared positions,
+2 mismatches (22 to 36 vertices). Repeating both probes against the
+unmodified Dev 10 ZIP gave identical results; these are not new
+observed regressions, nor evidence of supported-version UV equivalence.
+Required manual validation remains on Blender 5.2/5.3.
 
 ## Follow-up
 
