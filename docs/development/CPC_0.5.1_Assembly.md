@@ -248,6 +248,31 @@ without animating a label through the profile. No permanent annotations
 or new geometry schema. Interactive visual performance on Blender 5.3
 remains a maintainer validation step.
 
+## Graphical drafting dimensions (Dev 10)
+
+W/H again uses parallel ruler lines anchored to the selected curve's true
+world-axis bounding extents, with witness lines, ticks and unit text.
+A previous clear side/offset is retained through zoom; candidate sides
+are rejected if their main dimension line or label interferes with
+visible connected paths. Zero-sized axes have no ruler. Nonzero Z
+remains a numeric readout where needed.
+
+Junctions now uses an angular arc anchored at each actual junction or
+internal fillet boundary, between projected incoming/outgoing tangent
+rays. Degree values use the same actual world tangent turn as Dev 9
+(smooth = 0 degrees), not a perspective-distorted angle; at zero
+degrees use a tick and adjacent label. Multiple guides reserve each
+other's text rectangles. The primary curve-length callout also avoids
+those rectangles. If a guide cannot fit, the affected value falls back
+to its numeric readout rather than disappearing. On multi-selection,
+keep the compact list and total; do not draw a ruler/arc for each member.
+
+Top-right cards reserve at least a nominal 64 UI-scaled pixel top
+inset (limited for tiny regions) and additionally avoid any actual
+overlapping header/tool-header region, so the multi-selection total
+is not drawn underneath Blender's menu. Guides clip to the same safe
+viewport. GPU drawing batches each angular polyline.
+
 ## Implementation
 
 Reflection uses the existing authoritative component world matrix and the
@@ -269,7 +294,7 @@ Run from a complete source checkout:
 
 The revised candidate passes the 65 unit tests, 8 direct-control and
 directional-recipe tests, 14 assembly/angle/UI tests, 19 size-tool integration tests, six draw-math tests,
-eight native Bézier integration tests, eight parametric Trim/Split tests, eighteen Dimensions tests, and nine exterior-placement unit tests
+eight native Bézier integration tests, eight parametric Trim/Split tests, eighteen Dimensions tests, and fourteen exterior-placement/drafting unit tests
 on the available Blender 4.3.2 background runtime, including mirror
 Commit/Reopen/Recommit and reflected packed parameter edits. The signed
 packed-turn regression fails with the old implementation and passes with the

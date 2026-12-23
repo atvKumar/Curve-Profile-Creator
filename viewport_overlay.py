@@ -53,6 +53,7 @@ _UNSET = object()
 _DIM_HIT_RECTS = {}
 _HUD_RECTS = {}
 _MEASURE_CALL_OUTS = {}
+_MEASURE_GUIDES = {}
 
 
 # Restrained functional colors distinguish hover/active state without
@@ -265,6 +266,7 @@ def clear_modal(owner=None):
     _DIM_HIT_RECTS.clear()
     _HUD_RECTS.clear()
     _MEASURE_CALL_OUTS.clear()
+    _MEASURE_GUIDES.clear()
     tag_redraw_all()
 
 
@@ -693,7 +695,12 @@ def _draw_measurements(context):
     key=_view_key(context)
     ui=_ui_scale(context)
     left,right,margin=_hud_available(context)
-    view=(left,margin,right,context.region.height-margin)
+    region=context.region
+    headers=[(r.x,r.y,r.width,r.height) for r in context.area.regions
+             if r.type in {'HEADER','TOOL_HEADER','ASSET_SHELF_HEADER'} and r.height>1]
+    top=dimension_layout.header_safe_top((region.x,region.y,region.width,region.height),
+                                        headers,margin,64*ui)
+    view=(left,margin,right,top)
     available_width=right-left
     available_height=view[3]-view[1]
     if available_width<70*ui or available_height<50*ui:return
@@ -763,23 +770,26 @@ def _draw_measurements(context):
         selected_objects=dimension_tools.selected_targets(context)
         if len(selected_objects)>1:
             _MEASURE_CALL_OUTS.pop(key,None)
+            _MEASURE_GUIDES.pop(key,None)
             summary=dimension_tools.selection_summary(context,selected_objects)
             dock(dimension_tools.selection_rows(context,summary))
             return
         obj=dimension_tools.target(context)
         if not obj:
             _MEASURE_CALL_OUTS.pop(key,None)
+            _MEASURE_GUIDES.pop(key,None)
             dock(["Dimensions","Select a Bézier or Poly curve"]);return
         try:d=dimension_tools.measure_curve(obj)
         except ValueError as exc:
             _MEASURE_CALL_OUTS.pop(key,None)
+            _MEASURE_GUIDES.pop(key,None)
             dock(["Dimensions",str(exc)]);return
         identity=(context.scene.as_pointer(),obj.as_pointer())
         old=_MEASURE_CALL_OUTS.get(key)
         previous=old[1] if old and old[0]==identity else None
         was_docked=bool(old and old[0]==identity and old[2])
         parts=dimension_tools.connected_parts(context,obj)
-        labels=dimension_tools.annotation_rows(context,obj,d,parts)
+        labels=dimension_tools.annotation_rows(context,obj,d,parts,include_optional=False)
 
         def fallback():
             _MEASURE_CALL_OUTS[key]=(identity,None,True)
@@ -799,12 +809,95 @@ def _draw_measurements(context):
                 if chunk:result.append(chunk)
             return result
         selected=projected_paths(obj)
-        frame=dimension_layout.anchor_on_paths(selected,view)
-        if frame is None:fallback();return
-        anchor,tangent=frame
         paths=list(selected)
         for part in parts:
             if part!=obj:paths.extend(projected_paths(part))
+        # Place optional drafting guides before the length card. Reserve
+        # their text bounds so the sticky callout cannot cover them.
+        reserved=[]
+        previous_guides=_MEASURE_GUIDES.get(key)
+        previous_guides=previous_guides[1] if previous_guides and previous_guides[0]==identity else {}
+        guides={}
+        settings=context.scene.cpc_settings
+        def text_size(text):
+            blf.size(font,12*ui)
+            return (blf.dimensions(font,text)[0]+4*ui,16*ui)
+        def guide_text(box,text,color):
+            blf.size(font,12*ui)
+            blf.color(font,*color)
+            blf.position(font,box[0]+2*ui,box[1]+3*ui,0)
+            blf.draw(font,text)
+            reserved.append(box)
+        def stroke(path,color,width=1.2):
+            # Clip witness strokes to the header-safe viewing rectangle.
+            # Batch the entire polyline rather than creating a GPU batch
+            # for each individual angular sample.
+            coords=[]
+            for a,b in zip(path,path[1:]):
+                clipped=dimension_layout._clip_interval(a,b,view)
+                if clipped is None:continue
+                lo,hi=clipped
+                u=(a[0]+(b[0]-a[0])*lo,a[1]+(b[1]-a[1])*lo)
+                v=(a[0]+(b[0]-a[0])*hi,a[1]+(b[1]-a[1])*hi)
+                coords.extend(((u[0],u[1],0.),(v[0],v[1],0.)))
+            if coords:_draw_lines(coords,color,width)
+        if settings.measure_show_junctions:
+            for i,g in enumerate(dimension_tools.junction_geometry(context,obj,parts)):
+                pp=project(g.point)
+                # Projection of actual incoming/outgoing tangent directions.
+                extent=max(d.width,d.height,d.thickness,1e-6)*.1
+                pa=project(g.point+extent*g.incoming)
+                pb=project(g.point+extent*g.outgoing)
+                text=f"{g.degrees:.2f}°"
+                angle=None
+                if pp is not None and pa is not None and pb is not None:
+                    old_angle=previous_guides.get(("angle",i))
+                    angle=dimension_layout.place_angle(tuple(pp),tuple(pa-pp),tuple(pb-pp),
+                        text_size(text),view,paths,scale=ui,reserved=reserved,
+                        preferred_radius=old_angle.radius if old_angle else None)
+                if angle is None:
+                    labels.append(g.label+"  "+text);continue
+                guides[("angle",i)]=angle
+                color=_COLOR_PRIMARY
+                for ray in angle.rays:stroke(ray,color,1.)
+                stroke(angle.arc,color,1.5)
+                guide_text(angle.box,text,color)
+        if settings.measure_show_size:
+            lo,hi=d.low,d.high
+            middle=project((lo+hi)*.5)
+            def edge(a,b,hint):
+                a,b=project(Vector(a)),project(Vector(b))
+                if a is None or b is None:return None,None,hint
+                if middle is not None:
+                    delta=(a+b)*.5-middle
+                    if delta.length>1e-6:hint=tuple(delta)
+                return tuple(a),tuple(b),hint
+            # World X/Y bounds regardless of the component's rotation.
+            width_edges=[
+                edge((lo.x,hi.y,lo.z),(hi.x,hi.y,lo.z),(0,1)),
+                edge((lo.x,lo.y,lo.z),(hi.x,lo.y,lo.z),(0,-1))]
+            height_edges=[
+                edge((hi.x,lo.y,lo.z),(hi.x,hi.y,lo.z),(1,0)),
+                edge((lo.x,lo.y,lo.z),(lo.x,hi.y,lo.z),(-1,0))]
+            for name,value,edges in (("W",d.width,width_edges),("H",d.height,height_edges)):
+                if value<1e-12:continue
+                text=f"{name} {dimension_tools.format_context(context,value)}"
+                ruler=dimension_layout.place_ruler(edges,text_size(text),view,paths,scale=ui,
+                        reserved=reserved,previous=previous_guides.get(name))
+                if ruler is None:labels.append(text);continue
+                guides[name]=ruler
+                for witness in ruler.witness:stroke(witness,_COLOR_SECONDARY,1.)
+                stroke(ruler.line,_COLOR_SECONDARY,1.35)
+                for tick in ruler.ticks:stroke(tick,_COLOR_SECONDARY,1.5)
+                guide_text(ruler.box,text,_COLOR_SECONDARY)
+            if d.thickness>max(1e-9,max(d.width,d.height)*1e-6):
+                labels.append("Z "+dimension_tools.format_context(context,d.thickness))
+        _MEASURE_GUIDES[key]=(identity,guides)
+        if len(_MEASURE_GUIDES)>32:
+            for stale in list(_MEASURE_GUIDES)[:-32]:_MEASURE_GUIDES.pop(stale,None)
+        frame=dimension_layout.anchor_on_paths(selected,view)
+        if frame is None:fallback();return
+        anchor,tangent=frame
         preferred=None
         if d.arc:
             center=project(d.arc.center)
@@ -814,7 +907,7 @@ def _draw_measurements(context):
         # A docked label needs additional clearance before returning to
         # an inline placement. This prevents flashing at tight zoom limits.
         plan=dimension_layout.place_callout(anchor,tangent,paths,(width,height),view,
-                    preferred=preferred,clearance=(11 if was_docked else 6)*ui,previous=previous)
+                    preferred=preferred,reserved=reserved,clearance=(11 if was_docked else 6)*ui,previous=previous)
         if plan is None or plan.crossings:
             fallback();return
         _MEASURE_CALL_OUTS[key]=(identity,plan,False)
@@ -828,7 +921,9 @@ def _draw_measurements(context):
 def _draw_2d():
     context = bpy.context
     measure=bool(getattr(_settings(context),"measure_dimensions",False)) and not _modal_active_here(context)
-    if not measure:_MEASURE_CALL_OUTS.pop(_view_key(context),None)
+    if not measure:
+        _MEASURE_CALL_OUTS.pop(_view_key(context),None)
+        _MEASURE_GUIDES.pop(_view_key(context),None)
     if not enabled(context) and not measure:
         _DIM_HIT_RECTS.pop(_view_key(context),None)
         _HUD_RECTS.pop(_view_key(context),None)
@@ -898,6 +993,7 @@ def remove_handlers():
     _DIM_HIT_RECTS.clear()
     _HUD_RECTS.clear()
     _MEASURE_CALL_OUTS.clear()
+    _MEASURE_GUIDES.clear()
     tag_redraw_all()
 
 

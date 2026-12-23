@@ -92,6 +92,44 @@ class OutsidePlacement(unittest.TestCase):
         self.assertNotEqual(q.box,p.box)
         self.assertEqual(q.crossings,0)
 
+    def test_header_safe_top_reserves_real_header_and_default_padding(self):
+        self.assertEqual(layout.header_safe_top((0,0,800,600),[],14,64),536)
+        self.assertEqual(layout.header_safe_top((100,100,800,600),[(100,600,800,100)],14,64),486)
+        self.assertEqual(layout.header_safe_top((100,100,800,600),[(100,100,800,30)],14,64),536)
+
+    def test_width_ruler_is_parallel_and_has_witness_lines(self):
+        p=layout.place_ruler([((100,200),(220,200),(0,1))],(60,14),(0,0,400,400),
+                             [[(100,200),(220,200)]],scale=1.)
+        self.assertIsNotNone(p)
+        a,b=p.line
+        self.assertAlmostEqual(b[0]-a[0],120)
+        self.assertAlmostEqual(a[1],b[1])
+        self.assertGreater(a[1],200)
+        self.assertEqual(p.witness[0][0],(100,200))
+        self.assertGreater(p.box[1],a[1])
+
+    def test_ruler_chooses_alternate_edge_when_top_is_clipped(self):
+        edges=[((100,380),(220,380),(0,1)),((100,280),(220,280),(0,-1))]
+        p=layout.place_ruler(edges,(60,14),(0,0,400,400),[],scale=1.)
+        self.assertIsNotNone(p)
+        self.assertEqual(p.side,1)
+        self.assertLess(p.line[0][1],280)
+
+    def test_junction_arc_joins_projected_tangent_rays(self):
+        p=layout.place_angle((150,150),(1,0),(0,1),(50,14),(0,0,400,400),[],scale=1.)
+        self.assertIsNotNone(p)
+        self.assertAlmostEqual(p.arc[0][1],150,places=6)
+        self.assertAlmostEqual(p.arc[-1][0],150,places=6)
+        self.assertGreater(p.arc[0][0],150)
+        self.assertGreater(p.arc[-1][1],150)
+        self.assertGreater(len(p.arc),3)
+
+    def test_zero_angle_marker_is_visible(self):
+        p=layout.place_angle((150,150),(1,0),(1,0),(50,14),(0,0,400,400),[[(20,150),(380,150)]],scale=1.)
+        self.assertIsNotNone(p)
+        self.assertGreater(len(p.arc),1)
+        self.assertGreater(abs(p.arc[-1][1]-p.arc[0][1]),0)
+
     def test_no_room_returns_none_not_clipped_text(self):
         p=self.plan((10,10),(1,0),[[(0,10),(20,10)]],(80,25),(0,0,40,40))
         self.assertIsNone(p)

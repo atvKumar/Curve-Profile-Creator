@@ -359,26 +359,38 @@ def _turn(u,v,axis=False):
     return min(angle,180-angle) if axis else angle
 
 
-def junction_angles(context,obj,parts=None):
-    """Actual world tangent angles at semantic joints, including fillets."""
+@dataclass
+class JunctionMeasure:
+    label: str
+    degrees: float
+    point: Vector
+    incoming: Vector
+    outgoing: Vector
+
+
+def junction_geometry(context,obj,parts=None):
+    """World-space point and oriented ray pair for each measured tangent turn."""
     from . import junctions, library
     result=[]
-    def add(label,angle):
-        if angle is not None:result.append((label,angle))
+    def add(label,point,u,v,axis=False):
+        angle=_turn(u,v,axis)
+        if angle is None:return
+        a,b=u.normalized(),v.normalized()
+        if axis and a.dot(b)<0:b=-b
+        result.append(JunctionMeasure(label,angle,point.copy(),a,b))
     try:spans,_,ends=_controls(obj)
     except ValueError:return result
     if ends is None:return result
-    # Integrated semantic fillets are actual outer line spans. Measure
-    # both adjacent native handles, including rotation/reflection/scale.
     if obj.get("cpc_parametric") and obj.get("cpc_primitive_id")=="SEMANTIC_PATH":
         try:p=json.loads(obj.get("cpc_parameters","{}"))
         except (ValueError,TypeError):p={}
         matrix=obj.matrix_world.to_3x3()
-        def between(i):
+        def between(i,label):
             a=_span_tangent(spans[i],1);b=_span_tangent(spans[i+1],0)
-            return _turn(matrix @ a if a is not None else None,matrix @ b if b is not None else None)
-        if len(spans)>=2 and p.get("start_enabled"):add("Start fillet",between(0))
-        if len(spans)>=2 and p.get("end_enabled"):add("End fillet",between(len(spans)-2))
+            add(label,obj.matrix_world @ spans[i][3],
+                matrix @ a if a is not None else None,matrix @ b if b is not None else None)
+        if len(spans)>=2 and p.get("start_enabled"):between(0,"Start fillet")
+        if len(spans)>=2 and p.get("end_enabled"):between(len(spans)-2,"End fillet")
     if not obj.get("cpc_part"):return result
     parts=connected_parts(context,obj) if parts is None else parts
     others=[p for p in parts if p!=obj]
@@ -393,18 +405,23 @@ def junction_angles(context,obj,parts=None):
             for other,other_end in members.get(ident,()):
                 if other==obj or (pos-library.object_endpoint_world(other,other_end)).length>tolerance:continue
                 v=_endpoint_outward(other,other_end)
-                add(prefix+" junction",_turn(tangent,-v if v is not None else None))
+                add(prefix+" junction",pos,tangent,-v if v is not None else None)
         hosted=junctions.hosted_attachment(obj,end)
         if hosted:
             host=next((p for p in others if p.get("cpc_component_id")==hosted["host_component_id"]),None)
             frame=junctions.host_frame_world(host,hosted) if host else None
             if frame and (pos-frame[0]).length<=tolerance:
-                add(prefix+" hosted",_turn(tangent,frame[1],axis=True))
+                add(prefix+" hosted",pos,tangent,frame[1],axis=True)
     for guest,endpoint,record in junctions.hosted_children(obj,objects=parts):
         frame=junctions.host_frame_world(obj,record)
         if frame and (library.object_endpoint_world(guest,endpoint)-frame[0]).length<=tolerance:
-            add("Hosted junction",_turn(frame[1],_endpoint_outward(guest,endpoint),axis=True))
+            add("Hosted junction",frame[0],frame[1],_endpoint_outward(guest,endpoint),axis=True)
     return result
+
+
+def junction_angles(context,obj,parts=None):
+    """Numerical readout uses the same geometry as the angular guide."""
+    return [(g.label,g.degrees) for g in junction_geometry(context,obj,parts)]
 
 
 def _optional_rows(context,obj,d,parts=None):
@@ -436,7 +453,7 @@ def selection_rows(context,summary):
     return result
 
 
-def annotation_rows(context,obj,d,parts=None):
+def annotation_rows(context,obj,d,parts=None,*,include_optional=True):
     """Primary on-curve callout, not an X/Y or chord measurement."""
     f=lambda n:format_context(context,n)
     result=["Length "+f(d.length)]
@@ -448,7 +465,7 @@ def annotation_rows(context,obj,d,parts=None):
         if d.bearing is not None:result.append(f"Angle {d.bearing:.2f}°")
     elif d.tangent_angle is not None and d.tangent_angle>1e-4:
         result.append(f"End tangents {d.tangent_angle:.2f}°")
-    result.extend(_optional_rows(context,obj,d,parts))
+    if include_optional:result.extend(_optional_rows(context,obj,d,parts))
     if obj.modifiers:result.append("Original spline")
     return result
 

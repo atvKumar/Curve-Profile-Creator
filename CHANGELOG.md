@@ -14,6 +14,7 @@
 - Dev 7: live read-only Dimensions for the active Bézier/Poly curve. World X/Y/Z extents, actual spline length, chord/depth, chord direction and endpoint tangent angle; verified circular CPC cores also show analytic radius, central sweep and circular length. Transient dimension lines; Scene, metric, decimal inches, fractional inches and architectural units with fixed/custom or nearest simple fraction.
 - Dev 8: direct spline-length callouts replace curved-component X/Y, chord and depth labels. Circular curves retain radius and sweep; straight parts show actual length and angle. Attached CPC neighbours inform outside placement; projected path collision checks and viewport-aware fallback preserve readability without scene annotations.
 - Dev 9: optional W/H and relative junction-angle readouts, including integrated fillets and hosted joints. Multiple selected curves show a component list and unrounded total spline length. Upper-right-biased annotation placement retains a legal previous location using clearance hysteresis and docks the readout when space is tight.
+- Dev 10: optional W/H are ruler lines with extension ticks and inline units; optional junction turns use projected tangent arcs (zero-angle ticks). Sticky guide placement and clearance-aware fallback preserve readability. Upper-right single/multi-selection cards reserve a header-safe top margin.
 - Development milestone: direct external reference snapping and supported-version validation pending.
 
 ## 0.5.0 — Release preparation (feature-frozen)

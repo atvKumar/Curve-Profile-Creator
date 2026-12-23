@@ -193,3 +193,127 @@ def place_callout(anchor,tangent,paths,label_size,view,*,preferred=None,reserved
         candidate_rank=(crossings,inside,score)
         if rank is None or candidate_rank<rank:best,rank=result,candidate_rank
     return best
+
+
+def header_safe_top(region,headers,margin,top_padding):
+    """Region-local upper limit, reserving overlapping top headers."""
+    x,y,w,h=region
+    limit=h-min(top_padding,h*.28)
+    for X,Y,W,H in headers:
+        if X>=x+w or X+W<=x or Y>=y+h or Y+H<=y:continue
+        # A bottom-aligned header is not an upper obstruction.
+        if Y+H>y+h*.5:limit=min(limit,Y-y-margin)
+    return max(0.,limit)
+
+
+def _label_box(center,size):
+    x,y=center;w,h=size
+    return x-w/2,y-h/2,x+w/2,y+h/2
+
+
+def _box_fits(box,view,reserved):
+    return (view[0]<=box[0] and view[1]<=box[1] and box[2]<=view[2] and box[3]<=view[3]
+            and not any(_overlap(box,q) for q in reserved))
+
+
+def _clear_label(box,paths,margin):
+    clip=(box[0]-margin,box[1]-margin,box[2]+margin,box[3]+margin)
+    return not any(_segment_hits_box(a,b,clip) for path in paths for a,b in zip(path,path[1:]))
+
+
+def _offset(p,v,s):return p[0]+v[0]*s,p[1]+v[1]*s
+
+
+def _text_outside(p,n,label_size,gap):
+    # Horizontal, readable text even when the dimension line is oblique.
+    return _offset(p,n,gap+(abs(n[0])*label_size[0]+abs(n[1])*label_size[1])*.5)
+
+
+@dataclass(frozen=True)
+class Ruler:
+    line: tuple
+    witness: tuple
+    ticks: tuple
+    box: tuple
+    side: int
+    offset: float
+
+
+def place_ruler(edges,label_size,view,paths,*,scale=1.,reserved=(),previous=None):
+    """Choose a visible parallel ruler on a projected bounding-box edge.
+
+    Edges contain two projected extrema and an outward direction hint.
+    Retain a previous viable side/offset before searching alternatives.
+    """
+    def evaluate(side,offset,margin):
+        if side>=len(edges):return None
+        a,b,hint=edges[side]
+        if a is None or b is None:return None
+        dist=math.dist(a,b)
+        if dist<12*scale:return None
+        t=_unit((b[0]-a[0],b[1]-a[1]))
+        n=(-t[1],t[0])
+        if n[0]*hint[0]+n[1]*hint[1]<0:n=(-n[0],-n[1])
+        q,r=_offset(a,n,offset),_offset(b,n,offset)
+        ticks=tuple((_offset(p,n,-3.5*scale),_offset(p,n,3.5*scale)) for p in (q,r))
+        if not all(_contains(view,p) for p in (q,r,*ticks[0],*ticks[1])):return None
+        mid=((q[0]+r[0])/2,(q[1]+r[1])/2)
+        box=_label_box(_text_outside(mid,n,label_size,5*scale),label_size)
+        if not _box_fits(box,view,reserved) or not _clear_label(box,paths,margin):return None
+        if any(_segment_hits_box(q,r,other) for other in reserved):return None
+        if any(_segment_cross(q,r,u,v) for path in paths for u,v in zip(path,path[1:])):return None
+        return Ruler((q,r),((a,_offset(q,n,4*scale)),(b,_offset(r,n,4*scale))),ticks,box,side,offset)
+    if previous:
+        held=evaluate(previous.side,previous.offset,max(1.5,2*scale))
+        if held:return held
+    for gap in (18,28,44,64,92,132):
+        for side in range(len(edges)):
+            result=evaluate(side,gap*scale,4*scale)
+            if result:return result
+    return None
+
+
+@dataclass(frozen=True)
+class AngleGuide:
+    arc: tuple
+    rays: tuple
+    box: tuple
+    radius: float
+
+
+def place_angle(center,ray1,ray2,label_size,view,paths,*,scale=1.,reserved=(),preferred_radius=None):
+    """Project a tangent-angle arc, with a tick for a zero-degree joint.
+
+    The geometric angle in the drawing follows the projected directions;
+    the displayed degree value remains the original world-space measure.
+    """
+    if not _contains(view,center) or math.hypot(*ray1)<1e-7 or math.hypot(*ray2)<1e-7:return None
+    a,b=_unit(ray1),_unit(ray2)
+    theta=math.atan2(a[0]*b[1]-a[1]*b[0],a[0]*b[0]+a[1]*b[1])
+    start=math.atan2(a[1],a[0])
+    sweeps=(theta,-theta) if abs(abs(theta)-math.pi)<1e-6 else (theta,)
+    radii=[26*scale,36*scale,48*scale,64*scale,80*scale,100*scale]
+    if preferred_radius is not None:radii.insert(0,preferred_radius)
+    for radius in radii:
+        for sweep in sweeps:
+            def at(angle):
+                return _offset(center,(math.cos(angle),math.sin(angle)),radius)
+            mid=start+sweep*.5
+            normal=(math.cos(mid),math.sin(mid))
+            if abs(sweep)<1e-5:
+                p=at(start);n=(-a[1],a[0])
+                arc=(_offset(p,n,-3*scale),_offset(p,n,3*scale))
+                rays=((center,p),)
+            else:
+                count=max(5,int(abs(sweep)*12)+1)
+                arc=tuple(at(start+sweep*i/count) for i in range(count+1))
+                rays=((center,arc[0]),(center,arc[-1]))
+            # Zero-degree tangency places its label beside the shared
+            # tangent, otherwise it would lie on the adjoining spline.
+            normals=((-a[1],a[0]),(a[1],-a[0])) if abs(sweep)<1e-5 else (normal,)
+            for direction in normals:
+                box=_label_box(_text_outside(at(mid),direction,label_size,5*scale),label_size)
+                if (all(_contains(view,p) for p in arc) and _box_fits(box,view,reserved)
+                        and _clear_label(box,paths,2*scale)):
+                    return AngleGuide(arc,rays,box,radius)
+    return None

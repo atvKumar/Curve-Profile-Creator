@@ -144,6 +144,15 @@ class Dimensions(unittest.TestCase):
         self.assertAlmostEqual(angles["Start fillet"],45.,places=3)
         self.assertAlmostEqual(angles["End fillet"],0.,places=3)
         self.assertTrue(any("Start fillet" in row and "45.00°" in row for row in labels))
+        guides=m.junction_geometry(self.ctx,obj)
+        self.assertEqual(len(guides),2)
+        g=next(g for g in guides if g.label=="Start fillet")
+        self.assertAlmostEqual(g.degrees,45.,places=3)
+        self.assertAlmostEqual((g.incoming-g.outgoing).length,2*math.sin(math.pi/8),places=5)
+        pts=obj.data.splines[0].bezier_points
+        self.assertLess((g.point-obj.matrix_world@pts[1].co).length,1e-7)
+        basic=m.annotation_rows(self.ctx,obj,d,include_optional=False)
+        self.assertFalse(any("fillet" in row.lower() or row.startswith("W ") for row in basic))
         self.settings.measure_show_size=False;self.settings.measure_show_junctions=False
 
     def test_attached_junction_angle_is_relative_and_smooth_is_zero(self):
