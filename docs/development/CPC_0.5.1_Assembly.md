@@ -93,6 +93,40 @@ Object Mode keymap.
   Linked/shared data, nonplanar or modified curves, and non-axis-aligned
   rectangles are rejected. Normal Blender undo is supported.
 
+## Draw Profile and point insertion (Dev 5)
+
+Draw remains one continuous open native Bézier construction component. L
+(Line), A (Tangent Arc), axis constraints, snapping, typed chord lengths,
+Backspace and Enter/Esc retain their previous behavior. Press B for Bézier:
+a click places a corner with chord-directed controls; press and drag to
+define an incoming/outgoing pair, then release to place the anchor. The
+anchor is frozen at the snapped position before dragging, and projection
+of raw pointer displacement controls handle direction and magnitude. The
+preview shows the curve and active handle pair. A following Bézier span
+uses the previous anchor's dragged outgoing vector. Smooth dragged anchors
+are stored as native ALIGNED handles when both adjacent controls remain
+collinear and opposite; mode transitions that make a corner stay FREE.
+Enter finishes as the existing CUSTOM_BEZIER recipe; cyclic drawing remains
+deferred.
+
+Select one authored Bézier curve in Object Mode and invoke F3 **CPC: Insert
+Curve Point** or Object > CPC: Insert Curve Point. Hover the span and click
+the highlighted position. Esc cancels. The operator uses screen-space
+cubic distance refinement, then exact de Casteljau subdivision in local
+curve space. The original centerline is unchanged (within Blender's
+floating-point precision), the new control point is selected for Tab into
+native Edit Mode, and radius/tilt/weight are interpolated. Adjacent native
+handle types may switch to FREE to keep exact coordinates. Ordinary open
+and cyclic Bézier splines and CPC custom construction parts are supported.
+Parametric CPC parts and committed profiles are not edited directly:
+reopen a committed profile and select the relevant custom part. Detach
+hosted midpoint connections before subdivision, since their legacy
+sampling-based attachment frames can change with knot distribution.
+Linked/shared data, shape keys and modified curves are rejected. No
+new sidebar controls or persistent recipe fields are introduced. The
+attached GPL Spline extension informed gesture design only; CPC's
+implementation is independent.
+
 ## Implementation
 
 Reflection uses the existing authoritative component world matrix and the
@@ -106,10 +140,13 @@ Run from a complete source checkout:
 - `python -m unittest discover -s tests -p 'test_*.py'`
 - `blender -b --factory-startup --python-exit-code 1 --python tests/g7_assembly_integration.py`
 - `blender -b --factory-startup --python-exit-code 1 --python tests/g8_size_integration.py`
+- `python tests/g3_draw_math.py`
+- `blender -b --factory-startup --python-exit-code 1 --python tests/g9_bezier_integration.py`
 - `python tools/build_release.py --blender <path-to-blender>`
 
 The revised candidate passes the 65 unit tests, 8 direct-control and
-directional-recipe tests, 14 assembly/angle/UI tests, and 19 size-tool integration tests
+directional-recipe tests, 14 assembly/angle/UI tests, 19 size-tool integration tests, six draw-math tests,
+and eight native Bézier integration tests
 on the available Blender 4.3.2 background runtime, including mirror
 Commit/Reopen/Recommit and reflected packed parameter edits. The signed
 packed-turn regression fails with the old implementation and passes with the

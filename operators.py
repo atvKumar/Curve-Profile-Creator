@@ -2602,7 +2602,7 @@ class CPC_OT_ReconnectTouchingEndpoints(Operator):
 class CPC_OT_DrawProfile(Operator):
     bl_idname = "cpc.draw_profile"
     bl_label = "Draw Profile"
-    bl_description = "Draw one native Bezier profile from continuous lines and tangent arcs"
+    bl_description = "Draw one native Bezier profile from continuous lines, tangent arcs and dragged Bézier handles"
     bl_options = {'REGISTER', 'UNDO'}
 
     _obj = None
@@ -2613,7 +2613,8 @@ class CPC_OT_DrawProfile(Operator):
     def poll(cls, context):
         return (getattr(context,"mode","") == 'OBJECT'
                 and getattr(context,"area",None) is not None
-                and context.area.type == 'VIEW_3D')
+                and context.area.type == 'VIEW_3D'
+                and not viewport_overlay.interaction_active())
 
     def invoke(self, context, event):
         region = next((r for r in context.area.regions if r.type == 'WINDOW'),None)
@@ -2626,6 +2627,10 @@ class CPC_OT_DrawProfile(Operator):
         self._start = None
         self._start_hit = None
         self._start_tangent = None
+        self._start_handle = None
+        self._pending_handle = None
+        self._drag = None
+        self._raw_target = None
         self._history = []
         self._mode = 'LINE'
         self._axis = ''
@@ -2638,18 +2643,30 @@ class CPC_OT_DrawProfile(Operator):
         viewport_overlay.begin_modal(self._OWNER,title="Draw Profile",mode="DRAW",
                                      area_ptr=self._area_ptr,region_ptr=self._region_ptr)
         self._hud(context)
-        context.workspace.status_text_set("Draw Profile | Click start • L Line • A Arc • Enter Finish • Esc Cancel")
+        context.workspace.status_text_set("Draw Profile | Click start • L Line • A Arc • B Bézier • Enter Finish • Esc Cancel")
         context.window_manager.modal_handler_add(self)
         return {'RUNNING_MODAL'}
 
     def _spans(self):
-        return tuple(seg for spans, _ in self._history for seg in spans)
+        return tuple(seg for spans, _, _ in self._history for seg in spans)
 
     def _end(self):
         return self._history[-1][0][-1].p1 if self._history else self._start
 
     def _tangent(self):
         return draw_geometry.end_tangent(self._history[-1][0]) if self._history else self._start_tangent
+
+    def _outgoing_handle(self):
+        return self._history[-1][2] if self._history else self._start_handle
+
+    def _aligned_indices(self):
+        result = [0] if self._start_handle is not None else []
+        index = 0
+        for spans, _, handle in self._history:
+            index += len(spans)
+            if handle is not None:
+                result.append(index)
+        return result
 
     def _world(self, p):
         return (p[0],p[1],self._origin.z)
@@ -2682,8 +2699,20 @@ class CPC_OT_DrawProfile(Operator):
         if self._start is not None:
             target = self._target or self._end()
             ends = [self._world(self._start),self._world(target)]
+        handles = []
+        if self._mode == 'BEZIER':
+            if self._start is not None and self._outgoing_handle() is not None:
+                anchor, handle = self._end(), self._outgoing_handle()
+                handles.append(tuple(self._world((anchor[0]+sign*handle[0],anchor[1]+sign*handle[1]))
+                                     for sign in (-1,0,1)))
+            if self._target is not None and self._pending_handle is not None:
+                anchor, handle = self._target, self._pending_handle
+                handles.append(tuple(self._world((anchor[0]+sign*handle[0],anchor[1]+sign*handle[1]))
+                                     for sign in (-1,0,1)))
+        if self._start is None and self._target is not None:
+            ends = [self._world(self._target)]
         lines = ["Click start point" if self._start is None else
-                 f"{self._mode.title()} • {len(self._history)} span(s)"]
+                 f"{'Bézier' if self._mode == 'BEZIER' else self._mode.title()} • {len(self._history)} span(s)"]
         if self._axis:
             lines.append(f"Axis: {self._axis}")
         if self._start is not None and self._target is not None:
@@ -2693,28 +2722,39 @@ class CPC_OT_DrawProfile(Operator):
             lines.append("Typed chord: "+self._typed)
         if self._error:
             lines.append(self._error)
-        lines += ["L Line • A Tangent arc • X/Y Axis", "Click point • Enter Finish",
-                  "Type chord + Enter • Backspace Undo", "Esc Cancel • Open profiles only"]
+        lines += ["L Line • A Arc • B Bézier • X/Y Axis",
+                  "Click corner • Drag handles" if self._mode == 'BEZIER' else "Click point",
+                  "Enter Finish • Backspace Undo • Esc Cancel",
+                  "Type chord + Enter"]
         viewport_overlay.update_modal(owner=self._OWNER,mode="DRAW",lines=lines,
             snap_kind=snap[5] if snap else "",snap_label=snap[6] if snap else "",
             snap_world=snap[2] if snap else None,preview_chains=[chain] if chain else [],
-            preview_endpoints=ends,anchor_index=1)
+            preview_endpoints=ends,preview_handles=handles,anchor_index=1)
 
-    def _update(self,context,event,region):
-        self._candidate = None
-        self._candidate_hit = None
-        self._error = ''
+    def _pointer_world(self,context,event,region):
         coord = Vector((event.mouse_x-region.x,event.mouse_y-region.y))
         rv3d = context.space_data.region_3d
         ray = view3d_utils.region_2d_to_origin_3d(region,rv3d,coord)
         direction = view3d_utils.region_2d_to_vector_3d(region,rv3d,coord)
         if abs(direction.z) < 1e-8:
+            return None
+        free = ray+direction*((self._origin.z-ray.z)/direction.z)
+        free.z = self._origin.z
+        return free
+
+    def _update(self,context,event,region):
+        self._candidate = None
+        self._candidate_hit = None
+        self._pending_handle = None
+        self._error = ''
+        coord = Vector((event.mouse_x-region.x,event.mouse_y-region.y))
+        free = self._pointer_world(context,event,region)
+        self._raw_target = free.copy() if free is not None else None
+        if free is None:
             self._target = None
             self._error = "Use Top view or a non-edge-on drawing view"
             self._hud(context)
             return
-        free = ray+direction*((self._origin.z-ray.z)/direction.z)
-        free.z = self._origin.z
         snap = self._nearest_snap(context,event,region=region,mouse2d=coord,
                                   origin=self._origin,free_target=free,
                                   plane_tolerance=1e-7,
@@ -2764,6 +2804,8 @@ class CPC_OT_DrawProfile(Operator):
                 if tangent is None:
                     raise ValueError("Draw a line first or start from a tangent snap")
                 self._candidate = draw_geometry.tangent_arc_span(end,tangent,self._target)
+            elif self._mode == 'BEZIER':
+                self._candidate = draw_geometry.bezier_span(end,self._target,start_handle=self._outgoing_handle())
             else:
                 self._candidate = draw_geometry.line_span(end,self._target)
             self._candidate_hit = hit
@@ -2771,20 +2813,49 @@ class CPC_OT_DrawProfile(Operator):
             self._error = str(exc)
         self._hud(context,snap)
 
+    def _begin_bezier_drag(self,event):
+        if self._target is None or self._raw_target is None or (self._start is not None and not self._candidate):
+            return False
+        # Freeze the snapped endpoint; handle length is relative to raw mouse
+        # displacement, so snapping never creates a spurious tangent.
+        self._drag = ((event.mouse_x,event.mouse_y),self._raw_target.copy())
+        return True
+
+    def _update_bezier_drag(self,context,event,region):
+        pixels, raw_start = self._drag
+        free = self._pointer_world(context,event,region)
+        if free is None:
+            return
+        delta = free-raw_start
+        moved = math.hypot(event.mouse_x-pixels[0],event.mouse_y-pixels[1])
+        self._pending_handle = (delta.x,delta.y) if moved >= 4 and math.hypot(delta.x,delta.y)>1e-9 else None
+        if self._start is not None:
+            self._candidate = draw_geometry.bezier_span(self._end(),self._target,
+                start_handle=self._outgoing_handle(),end_handle=self._pending_handle)
+        self._hud(context)
+
+    def _finish_bezier_drag(self,context,event,region):
+        self._update_bezier_drag(context,event,region)
+        self._drag = None
+        return self._accept(context)
+
     def _accept(self,context):
         if self._start is None:
             if self._target is None:
                 return False
             self._start = self._target
             self._start_hit = self._candidate_hit
-            self._start_tangent = getattr(self,"_start_direction",None)
+            self._start_handle = self._pending_handle if self._mode == 'BEZIER' else None
+            self._start_tangent = self._start_handle or getattr(self,"_start_direction",None)
         elif self._candidate:
-            self._history.append((self._candidate,self._candidate_hit))
+            self._history.append((self._candidate,self._candidate_hit,
+                                  self._pending_handle if self._mode == 'BEZIER' else None))
         else:
             return False
         self._candidate = None
         self._candidate_hit = None
         self._typed = ''
+        self._pending_handle = None
         self._error = ''
         self._hud(context)
         return True
@@ -2818,7 +2889,7 @@ class CPC_OT_DrawProfile(Operator):
                 self._hud(context)
                 return {'RUNNING_MODAL'}
         try:
-            spec = draw_geometry.bezier_spec(self._spans())
+            spec = draw_geometry.bezier_spec(self._spans(),aligned_indices=self._aligned_indices())
             seq = _next_seq(context.scene,settings)
             coll = library.ensure_builder_collection(context.scene)
             obj = geometry.create_custom_bezier_part("CPC_Drawn_Profile",spec,coll)
@@ -2859,7 +2930,7 @@ class CPC_OT_DrawProfile(Operator):
         return {'FINISHED'}
 
     def modal(self,context,event):
-        if event.type in {'ESC','RIGHTMOUSE'} and event.value == 'PRESS':
+        if event.type == 'WINDOW_DEACTIVATE' or (event.type in {'ESC','RIGHTMOUSE'} and event.value == 'PRESS'):
             self._cleanup(context)
             return {'CANCELLED'}
         region = self._region(context)
@@ -2867,6 +2938,12 @@ class CPC_OT_DrawProfile(Operator):
             return {'PASS_THROUGH'}
         x,y = event.mouse_x-region.x,event.mouse_y-region.y
         inside = 0 <= x < region.width and 0 <= y < region.height
+        if self._drag is not None:
+            if event.type in {'MOUSEMOVE','INBETWEEN_MOUSEMOVE'}:
+                self._update_bezier_drag(context,event,region)
+            elif event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
+                self._finish_bezier_drag(context,event,region)
+            return {'RUNNING_MODAL'}
         if event.type in {'MIDDLEMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE','TRACKPADPAN','TRACKPADZOOM'}:
             return {'PASS_THROUGH'}
         if event.type == 'MOUSEMOVE':
@@ -2890,7 +2967,10 @@ class CPC_OT_DrawProfile(Operator):
                            r.x <= event.mouse_x < r.x+r.width and
                            r.y <= event.mouse_y < r.y+r.height for r in context.area.regions):
                     self._update(context,event,region)
-                    self._accept(context)
+                    if self._mode == 'BEZIER':
+                        self._begin_bezier_drag(event)
+                    else:
+                        self._accept(context)
             return {'RUNNING_MODAL'}
         if event.type == 'BACK_SPACE':
             if self._typed:
@@ -2898,7 +2978,7 @@ class CPC_OT_DrawProfile(Operator):
             elif self._history:
                 self._history.pop()
             else:
-                self._start = self._start_hit = self._start_tangent = None
+                self._start = self._start_hit = self._start_tangent = self._start_handle = None
             self._candidate = None
             self._target = None
             if inside:
@@ -2906,7 +2986,7 @@ class CPC_OT_DrawProfile(Operator):
             else:
                 self._hud(context)
             return {'RUNNING_MODAL'}
-        if event.type in {'L','A','X','Y','C'} and not self._typed:
+        if event.type in {'L','A','B','X','Y','C'} and not self._typed:
             if event.type == 'L':
                 self._mode = 'LINE'
             elif event.type == 'A':
@@ -2915,6 +2995,8 @@ class CPC_OT_DrawProfile(Operator):
                     self._hud(context)
                     return {'RUNNING_MODAL'}
                 self._mode = 'ARC'
+            elif event.type == 'B':
+                self._mode = 'BEZIER'
             elif event.type in {'X','Y'}:
                 self._axis = '' if self._axis == event.type else event.type
             else:

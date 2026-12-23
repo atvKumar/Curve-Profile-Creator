@@ -44,6 +44,7 @@ class ViewportInteractionState:
     lines: list = field(default_factory=list)
     preview_chains: list = field(default_factory=list)
     preview_endpoints: list = field(default_factory=list)
+    preview_handles: list = field(default_factory=list)
     anchor_index: int = 0
 
 
@@ -75,7 +76,7 @@ def _settings(context):
 def enabled(context):
     settings = _settings(context)
     return bool(settings and (getattr(settings, "viewport_guides", True) or
-                             (_STATE.owner == "DRAW_PROFILE" and _modal_active_here(context))))
+                             (_STATE.owner in {"DRAW_PROFILE","INSERT_CURVE_POINT"} and _modal_active_here(context))))
 
 
 def format_length(context, value):
@@ -126,6 +127,7 @@ def begin_modal(owner, *, title="", mode="PLACE", mouse_region=(0.0, 0.0), area_
     _STATE.lines = []
     _STATE.preview_chains = []
     _STATE.preview_endpoints = []
+    _STATE.preview_handles = []
     _STATE.anchor_index = 0
     tag_redraw_all()
 
@@ -157,6 +159,7 @@ def begin_dimension_edit(owner, obj, context, *, mouse_region=(0.0, 0.0), area_p
     _STATE.lines = []
     _STATE.preview_chains = []
     _STATE.preview_endpoints = []
+    _STATE.preview_handles = []
     _STATE.anchor_index = 0
     tag_redraw_all(context)
 
@@ -179,6 +182,7 @@ def update_modal(
     lines=None,
     preview_chains=None,
     preview_endpoints=None,
+    preview_handles=None,
     anchor_index=None,
 ):
     if owner is not None:
@@ -213,6 +217,8 @@ def update_modal(
         _STATE.preview_chains = [tuple(tuple(p) for p in chain) for chain in preview_chains]
     if preview_endpoints is not None:
         _STATE.preview_endpoints = [tuple(p) for p in preview_endpoints]
+    if preview_handles is not None:
+        _STATE.preview_handles = [tuple(tuple(p) for p in group) for group in preview_handles]
     if anchor_index is not None:
         _STATE.anchor_index = int(anchor_index)
     _STATE.active = True
@@ -253,6 +259,7 @@ def clear_modal(owner=None):
     _STATE.lines = []
     _STATE.preview_chains = []
     _STATE.preview_endpoints = []
+    _STATE.preview_handles = []
     _STATE.anchor_index = 0
     _DIM_HIT_RECTS.clear()
     _HUD_RECTS.clear()
@@ -431,6 +438,8 @@ def _draw_3d():
             coords = [point for chain in _STATE.preview_chains
                       for a, b in zip(chain, chain[1:]) for point in (a, b)]
             _draw_lines(coords, _COLOR_PREVIEW, 3.0)
+            handle_lines = [p for left,co,right in _STATE.preview_handles for p in (left,co,co,right)]
+            _draw_lines(handle_lines, _COLOR_SECONDARY, 1.5)
     except Exception as exc:
         print(f"[Curve Profile Creator] viewport 3D overlay warning: {exc}")
     finally:
@@ -537,6 +546,12 @@ def _draw_screen_markers(context, selected, modal_here):
             _marker(context, ends[1-anchor], "ENDPOINT", _COLOR_SECONDARY, 5.0)
             if _STATE.snap_world is None:
                 _marker(context, ends[anchor], "CURSOR", _COLOR_PREVIEW, 9.0)
+        elif len(ends) == 1 and _STATE.snap_world is None:
+            _marker(context, ends[0], "CURSOR", _COLOR_PREVIEW, 7.0)
+        for left,co,right in _STATE.preview_handles:
+            _marker(context, co, "ENDPOINT", _COLOR_PREVIEW, 5.0)
+            _marker(context, left, "ANCHOR", _COLOR_SECONDARY, 5.0)
+            _marker(context, right, "ANCHOR", _COLOR_SECONDARY, 5.0)
         if _STATE.snap_world is not None:
             _marker(context, _STATE.snap_world, _STATE.snap_kind, _COLOR_SNAP, 8.0)
     elif selected and viewport_semantics.target_kind(selected) == "COMPONENT":
