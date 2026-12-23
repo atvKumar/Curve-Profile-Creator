@@ -140,11 +140,11 @@ def _placement_overlay_lines(op, context):
         try:
             siblings = placement_parameters.by_hotkey_all(op._placement_parameter_map(), dimension_mode)
             if len(siblings) > 1:
-                lines.append(f"{dimension_mode} next member • Mouse adjust • Shift fine • Type exact value")
+                lines.append(f"{dimension_mode} Next • Shift Fine • Type value")
             else:
-                lines.append("Mouse adjust • Shift fine • Type exact value • Enter accept • Esc cancel")
+                lines.append("Shift Fine • Type value • Enter / Esc")
         except Exception:
-            lines.append("Mouse adjust • Shift fine • Type exact value • Enter accept • Esc cancel")
+            lines.append("Shift Fine • Type value • Enter / Esc")
         return lines
 
     if getattr(op, "_rotate_mode", False):
@@ -156,10 +156,10 @@ def _placement_overlay_lines(op, context):
                 lines.append(f"Typed  {typed}°")
         except Exception:
             pass
-        lines.append("Ctrl snap • Shift fine • Enter accept • Esc cancel")
+        lines.append("Ctrl Snap • Shift Fine • Enter / Esc")
         return lines
 
-    lines.append(f"Size  {float(getattr(op, '_semantic_size', 1.0)):.3f}× • Auto Align {'On' if getattr(op, '_auto_align', True) else 'Off'}")
+    lines.append(f"Wheel {float(getattr(op, '_semantic_size', 1.0)):.3f}× • A Align {'On' if getattr(op, '_auto_align', True) else 'Off'}")
     try:
         params = op._placement_parameter_map()
         component_id = getattr(op, "_component_id", "")
@@ -168,9 +168,10 @@ def _placement_overlay_lines(op, context):
             primary=tuple(item for item in params if item.field not in {"fillet_a","fillet_b","start_angle","end_angle"})
             shortcuts=placement_parameters.shortcut_text(primary)
             if shortcuts: lines.append(shortcuts+" • R Rotate")
-            lines.extend(architectural_recipes.extension_shortcut_lines(values,component_id))
-            if any(x.hotkey in {"F","J"} for x in primary):
-                lines.append("F/J length → angle → core")
+            hints=architectural_recipes.extension_shortcut_lines(values,component_id)
+            if hints and any(x.hotkey in {"F","J"} for x in primary):
+                hints[-1]="F/J: Length → Angle → Core"
+            lines.extend(hints)
             if component_id in {"STEP_PROFILE","QUIRK_BEAD"}:
                 lines.append("Shift+Q Equal Steps/Quirks • M Mode")
         elif component_id == "CLASSICAL_SCOTIA" and values.get("scotia_mode") == "OPTICAL":
@@ -867,8 +868,7 @@ class CPC_OT_PlacePart(Operator):
         angle_degrees = math.degrees(self._rotation_offset - self._rotate_start_offset)
         typed = f" | Typed: {self._rotate_numeric}°" if self._rotate_numeric else ""
         context.workspace.status_text_set(
-            f"Rotate Part | Mouse: Free  Ctrl: {_settings(context).rotation_snap_degrees:.0f}° Snap  "
-            f"Shift: Fine  Type Angle  LMB/Enter: Accept  RMB/Esc: Cancel | Δ {angle_degrees:.2f}°{typed}"
+            f"Rotate Δ {angle_degrees:.2f}°{typed} | Ctrl Snap {_settings(context).rotation_snap_degrees:g}° • Shift Fine • Type angle • Enter / Esc"
         )
 
     def _apply_rotation_from_mouse(self, context, event):
@@ -1109,10 +1109,10 @@ class CPC_OT_PlacePart(Operator):
         typed = str(getattr(self, "_dimension_numeric", "") or "")
         suffix = f" | Typed {typed}" if typed else ""
         siblings = placement_parameters.by_hotkey_all(self._placement_parameter_map(), self._dimension_mode)
-        cycle_hint = f"  {self._dimension_mode}: Next member" if len(siblings) > 1 else ""
+        cycle_hint = f" • {self._dimension_mode} Next" if len(siblings) > 1 else ""
         shown = (str(int(value)) if descriptor and descriptor.semantic=="COUNT" else f"{math.degrees(value):.2f}°" if descriptor and descriptor.semantic=="ANGLE" else f"{value:.3f}×" if descriptor and descriptor.semantic=="FACTOR" else viewport_overlay.format_length(context, value))
         context.workspace.status_text_set(
-            f"Adjust {label} | Mouse: Adjust  Shift: Fine{cycle_hint}  Type exact value  LMB/Enter: Accept  RMB/Esc: Cancel | Value {shown}{suffix}"
+            f"{label}: {shown}{suffix} | Shift Fine{cycle_hint} • Type value • Enter / Esc"
         )
 
     def _apply_dimension_from_mouse(self, context, event):
@@ -1314,8 +1314,8 @@ class CPC_OT_PlacePart(Operator):
         dimension_keys = placement_parameters.shortcut_text(params)
         dimension_keys = ("  " + dimension_keys.replace(" • ", "  ")) if dimension_keys else ""
         context.workspace.status_text_set(
-            "Place Profile Part | LMB/Enter: Commit  RMB/Esc: Cancel  "
-            f"Tab: Swap End  X/Y: Flip  Wheel: Size  R: Rotate{dimension_keys}  A: Auto Align"
+            "Place | Enter Commit • Esc Cancel • Tab Anchor • X/Y Flip • Wheel Size • R Rotate"
+            f"{dimension_keys} • A Align"
         )
 
         if event.type == 'MOUSEMOVE':
@@ -1877,7 +1877,7 @@ class CPC_OT_RepeatAlongTangent(Operator):
 class CPC_OT_ComponentAssembly(Operator):
     bl_idname = "cpc.component_assembly"
     bl_label = "CPC Component Assembly"
-    bl_description = "Duplicate, flip, mirror, detach or reposition selected CPC construction components"
+    bl_description = "Duplicate, detach, flip or mirror selected CPC construction components"
     bl_options = {'REGISTER', 'UNDO'}
 
     action: EnumProperty(items=(
@@ -1887,8 +1887,18 @@ class CPC_OT_ComponentAssembly(Operator):
         ('MIRROR_X', "Mirror X", "Copy selected open chain across the vertical line through its free endpoint"),
         ('MIRROR_Y', "Mirror Y", "Copy selected open chain across the horizontal line through its free endpoint"),
         ('DETACH', "Detach Selected", "Remove only connections to unselected components"),
-        ('CURSOR', "Anchor to Cursor", "Move the selected assembly to the 3D cursor"),
     ), default='DUPLICATE')
+
+    @classmethod
+    def description(cls, context, properties):
+        action = properties.action
+        if action.startswith("FLIP_"):
+            return f"Reflect selected components in {action[-1]} around the active Edit Anchor"
+        if action.startswith("MIRROR_"):
+            return f"Create a reflected copy in {action[-1]} at the free endpoint of the selected chain"
+        if action == "DETACH":
+            return "Detach external connections; retain junctions inside the selection"
+        return "Create independent copies of selected components; use G to reposition"
 
     @classmethod
     def poll(cls, context):
@@ -1913,8 +1923,6 @@ class CPC_OT_ComponentAssembly(Operator):
             elif self.action == 'DETACH':
                 count = component_assembly.detach(parts, available)
                 self.report({'INFO'}, f"Detached {count} external connections")
-            elif self.action == 'CURSOR':
-                component_assembly.snap_cursor(context, parts, pivot, available, tolerance)
             if copies:
                 for obj in list(context.selected_objects):
                     obj.select_set(False)
@@ -1922,7 +1930,7 @@ class CPC_OT_ComponentAssembly(Operator):
                     clone.select_set(True)
                 context.view_layer.objects.active = copies[active]
                 if self.action == 'DUPLICATE':
-                    self.report({'INFO'}, "Independent copy selected; G to move, R to rotate, S to resize")
+                    self.report({'INFO'}, "Copy selected • G Move")
             viewport_overlay.tag_redraw_all(context)
         except Exception as exc:
             self.report({'WARNING'}, str(exc))
@@ -1982,7 +1990,7 @@ class CPC_OT_ViewportDimensionEdit(Operator):
     def _set_status(self, context):
         unit_mode = str(getattr(_settings(context), "viewport_unit_mode", "SCENE"))
         context.workspace.status_text_set(
-            f"CPC Semantic Edit [{unit_mode.title()}] | Drag or type a value • Shift fine • Ctrl snap • Shift+Ctrl fine snap • Esc exit"
+            f"Edit ({unit_mode.title()}) | Drag / type • Shift Fine • Ctrl Snap • Shift+Ctrl Fine Snap • Esc"
         )
 
     def _clear_pointer_gesture(self):
@@ -2493,7 +2501,7 @@ class CPC_OT_ViewportDimensionEdit(Operator):
 class CPC_OT_SetEditAnchor(Operator):
     bl_idname = "cpc.set_edit_anchor"
     bl_label = "Set Edit Anchor"
-    bl_description = "Choose which endpoint stays fixed during CPC rotation and semantic dimension edits"
+    bl_description = "Choose the fixed endpoint for semantic edits and the assembly Flip/Mirror pivot"
     bl_options = {'REGISTER', 'UNDO'}
 
     anchor: IntProperty(name="Anchor", default=0, min=0, max=1, options={'HIDDEN'})
@@ -3562,17 +3570,16 @@ class CPC_OT_SaveUserProfile(Operator):
         layout.prop(self, "description")
         if self.inherited_name:
             box=layout.box()
-            box.label(text=f"Source preset: {self.inherited_name}")
-            box.label(text=f"Save revision {self.inherited_revision+1}")
+            box.label(text=f"{self.inherited_name} • Rev {self.inherited_revision+1}")
             if self.overwrite_token:
                 box.prop(self,"overwrite_source")
                 if self.overwrite_source:
                     box.label(text=f"Replace: {self.overwrite_name}",icon='ERROR')
                     box.prop(self,"confirm_overwrite")
                 else:
-                    box.label(text="Save New • source stays unchanged")
+                    box.label(text="New copy • source unchanged")
             else:
-                box.label(text="Save New • source unavailable or changed")
+                box.label(text="New copy • source changed or missing")
 
         classification = layout.box()
         classification.label(text="Library Info", icon='ASSET_MANAGER')
@@ -3580,7 +3587,7 @@ class CPC_OT_SaveUserProfile(Operator):
         classification.prop(self, "tags")
         hint = classification.row()
         hint.enabled = False
-        hint.label(text="Category may be existing or new • Tags are comma-separated")
+        hint.label(text="Tags: comma-separated")
 
         source_box = layout.box()
         source_box.label(text="Source (Optional)", icon='INFO')
@@ -3597,9 +3604,6 @@ class CPC_OT_SaveUserProfile(Operator):
             info = box.row()
             info.enabled = False
             info.label(text=reason)
-            note = box.row()
-            note.enabled = False
-            note.label(text="PNG thumbnail is generated automatically")
 
     def execute(self, context):
         source = self._source(context)
@@ -3685,9 +3689,6 @@ class CPC_OT_RenameUserProfileCategory(Operator):
         row.enabled = False
         row.label(text=f"Category: {self.old_name}")
         layout.prop(self, "new_name")
-        note = layout.row()
-        note.enabled = False
-        note.label(text="0.4.3 renames categories; merge/delete are intentionally not included")
 
     def execute(self, context):
         try:
@@ -3749,7 +3750,7 @@ class CPC_OT_EditUserProfileInfo(Operator):
         source_box.prop(self, "source_license")
         note = layout.row()
         note.enabled = False
-        note.label(text="Geometry, recipe, preset ID and PNG thumbnail are not rewritten")
+        note.label(text="Metadata only • geometry unchanged")
 
     def execute(self, context):
         settings = _settings(context)
@@ -4133,7 +4134,7 @@ class CPC_OT_ComponentResize(Operator):
             return False
         self._factor = factor
         context.workspace.status_text_set(
-            f"CPC Size {factor:.4f}× | Mouse scale • Type factor • Shift fine • Ctrl snap • Shift+Ctrl fine snap • Enter/LMB accept • Esc/RMB cancel"
+            f"CPC Size {factor:.4f}× | Type factor • Shift Fine • Ctrl Snap • Shift+Ctrl Fine Snap • Enter / Esc"
         )
         if context.area:
             context.area.tag_redraw()
@@ -4174,7 +4175,7 @@ class CPC_OT_ComponentResize(Operator):
             self._start_distance = 1.0
 
         context.workspace.status_text_set(
-            "CPC Size 1.0000× | Mouse scale • Type factor • Shift fine • Ctrl snap • Shift+Ctrl fine snap • Enter/LMB accept • Esc/RMB cancel"
+            "CPC Size 1.0000× | Type factor • Shift Fine • Ctrl Snap • Shift+Ctrl Fine Snap • Enter / Esc"
         )
         context.window_manager.modal_handler_add(self)
         return {'RUNNING_MODAL'}
@@ -4278,7 +4279,7 @@ class CPC_OT_ComponentRotate(Operator):
         delta = target - self._start_rotation
         context.workspace.status_text_set(
             f"CPC Part Rotation Δ {math.degrees(delta):.2f}° "
-            f"(Total {math.degrees(target):.2f}°) | Shift fine • Ctrl snap • Shift+Ctrl fine snap • Type angle • Enter/LMB accept • Esc/RMB cancel"
+            f"(Total {math.degrees(target):.2f}°) | Type angle • Shift Fine • Ctrl Snap • Shift+Ctrl Fine Snap • Enter / Esc"
         )
         if context.area:
             context.area.tag_redraw()
@@ -4293,7 +4294,7 @@ class CPC_OT_ComponentRotate(Operator):
         self._numeric = ""
         context.workspace.status_text_set(
             f"CPC Part Rotation 0.00° (Total {math.degrees(self._start_rotation):.2f}°) | "
-            "Shift fine • Ctrl snap • Shift+Ctrl fine snap • Type angle • Enter/LMB accept • Esc/RMB cancel"
+            "Type angle • Shift Fine • Ctrl Snap • Shift+Ctrl Fine Snap • Enter / Esc"
         )
         context.window_manager.modal_handler_add(self)
         return {'RUNNING_MODAL'}
@@ -4417,7 +4418,7 @@ class CPC_OT_ProfileResize(Operator):
         total = float(self._start_state["uniform_scale"]) * float(self._factor)
         context.workspace.status_text_set(
             f"CPC Profile Size {self._factor:.4f}× | Uniform Scale {total:.4f} | "
-            "Mouse scale • Type factor • Shift fine • Ctrl snap • Shift+Ctrl fine snap • Enter/LMB accept • Esc/RMB cancel"
+            "Type factor • Shift Fine • Ctrl Snap • Shift+Ctrl Fine Snap • Enter / Esc"
         )
 
     def _apply_factor(self, context, factor):

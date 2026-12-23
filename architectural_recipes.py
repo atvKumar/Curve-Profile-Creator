@@ -114,18 +114,18 @@ def extension_shortcut_lines(params, component_id):
         return []
     start = DIRECTION_LABELS.get(params.get("start_direction"), "Tangent")
     end = DIRECTION_LABELS.get(params.get("end_direction"), "Tangent")
-    lengths = ("F Both / J End (unlink)" if params.get("equal_fillets", True)
-               else "F Start / J End")
+    lengths = ("F Both • J End (unlink)" if params.get("equal_fillets", True)
+               else "F Start • J End")
     if component_id in FILLET_PAIR_COMPONENTS:
         lengths += " • Q Equal " + ("On" if params.get("equal_fillets", True) else "Off")
     else:
         lengths = "F Fascia • J End Fillet"
     if component_id in semantic_paths.EXTENSION_IDS:
-        lengths += " • U/I toggle ends"
+        lengths += " • U/I Ends"
         start += " on" if params.get("start_enabled") else " off"
         end += " on" if params.get("end_enabled") else " off"
-    return [lengths, f"G Start {start} • B End {end} • Shift reverse",
-            "F/J again: Start/End Angle"]
+    return [lengths, f"G Start {start} • B End {end}",
+            "F/J: Length → Angle"]
 
 
 ARCHITECTURAL_LABELS = {item[0]: item[1] for item in ARCHITECTURAL_COMPONENT_ITEMS}

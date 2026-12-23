@@ -798,7 +798,7 @@ class CPC_AddonPreferences(AddonPreferences):
         layout.prop(self,"repeat_shortcut")
         note = layout.row()
         note.enabled = False
-        note.label(text="Custom folders are reused across Blender files; blank uses extension-managed storage")
+        note.label(text="Blank: default folder • shared across files")
 
 
 class CPC_PG_Settings(PropertyGroup):

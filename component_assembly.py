@@ -124,19 +124,6 @@ def flip(context, parts, pivot_end, axis, all_parts):
     _apply_transform(context, parts, reflection(library.object_endpoint_world(obj, end), axis), reflected=True)
 
 
-def snap_cursor(context, parts, pivot_end, all_parts, tolerance):
-    if any(_external_links(parts, all_parts)):
-        raise ValueError("Detach external connections before moving to cursor")
-    obj, end = pivot_end
-    pivot = library.object_endpoint_world(obj, end)
-    target = context.scene.cursor.location.copy()
-    if abs(target.z - pivot.z) > tolerance:
-        raise ValueError("Cursor is not on the selected construction plane")
-    delta = target - pivot
-    delta.z = 0.0
-    _apply_transform(context, parts, Matrix.Translation(delta))
-
-
 def _remove_clones(clones):
     for clone in reversed(clones):
         data = clone.data

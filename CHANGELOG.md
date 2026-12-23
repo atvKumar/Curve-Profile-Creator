@@ -4,9 +4,10 @@
 
 - Duplicate selected CPC components independently; expand packed components and retain internal junctions.
 - Flip X/Y at the active Edit Anchor, or Mirror X/Y to create and join a reflected open chain.
-- Explicit Detach and Snap Anchor to Cursor; use native Blender transforms for fine positioning.
+- Explicit Detach; use native Blender transforms for fine positioning. Cursor-anchor snapping removed after maintainer feedback.
 - Preserve reflected component dimensions and constructed recipe orientation during subsequent edits.
 - Live Start/End Fillet Angle fields during placement and semantic edit; F/J cycle from length to angle. Exact signed degrees, mouse fine adjustment, and independent directions.
+- Minimal UI: concise labels and HUD, consolidated assembly/connectivity controls, placement hints under Placement Settings, important warnings retained.
 - Development milestone: direct external reference snapping and supported-version validation pending.
 
 ## 0.5.0 — Release preparation (feature-frozen)

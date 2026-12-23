@@ -25,18 +25,13 @@ group endpoint.
   metadata. No live/mirrored dependency is created. The original shape is retained.
 - **Detach**: remove external links only. Reposition, then use the existing
   Reconnect Touching Endpoints when endpoints coincide.
-- **Snap Anchor to Cursor**: translate a detached component or chain so its
-  active endpoint coincides with the Blender 3D cursor in the construction plane.
-  This is positional only; no junction is made. For CAD/imported points, select
-  a vertex or curve point in native Edit Mode, place the cursor using Shift+S →
-  Cursor to Selected, return to Object Mode, select the CPC part and snap its
-  anchor to the cursor.
 - Fine positioning: use Blender G, axis constraints and typed distances, or
   CPC Rotate/Size and semantic controls on supported parts. Keep changes in XY.
   Native movement and existing CPC Rotation/Size gestures are not new
-  transform algorithms in 0.5.1. The new cursor operation aligns the selected
-  endpoint rather than the object's origin. The new reflection-aware size
-  changes preserve the reflected handedness during subsequent edits.
+  transform algorithms in 0.5.1. The reflection-aware size changes preserve
+  reflected handedness during subsequent edits. Native Blender cursor
+  placement remains available; the experimental CPC cursor-anchor snap
+  operator has been removed at the maintainer's request.
 - **Fillet Angle**: during placement, F enters Start Length and F again enters
   Start Angle; J analogously enters End Length then End Angle. If the component
   also has a core F/J dimension, another press cycles to it. Mouse movement
@@ -48,6 +43,16 @@ group endpoint.
   or use the same F/J cycle and typed degrees. Escape cancels the active edit.
   Angles are outward from the core in the canonical local recipe frame, not
   world rotations. Start/End Direction and Angle also remain in Manual Edit.
+
+## Interface
+
+Build retains all component, placement, edit, assembly and commit controls.
+The Assembly section groups Duplicate, Flip, Mirror, Keep Connections,
+Detach and Reconnect. Start/End use depressed buttons, with the pivot defined
+by the active anchor. Reconnect remains available in Utilities when no
+component is selected. Repeated shortcut explanations are moved to the
+placement HUD or collapsed Placement Settings. Library and Sweep use concise
+labels; shared-profile and copy-UV warnings remain visible.
 
 ## Implementation
 
@@ -64,7 +69,7 @@ Run from a complete source checkout:
 - `python tools/build_release.py --blender <path-to-blender>`
 
 The revised candidate passes the existing 61 unit tests, 8 direct-control and
-directional-recipe tests, and 12 assembly/angle tests
+directional-recipe tests, and 14 assembly/angle/UI tests
 on the available Blender 4.3.2 background runtime, including mirror
 Commit/Reopen/Recommit and reflected packed parameter edits. The signed
 packed-turn regression fails with the old implementation and passes with the
@@ -76,6 +81,6 @@ Check the existing profile optimization and export workflows as well.
 
 Direct interactive snap targets from a user-designated CAD reference collection
 (mesh vertices and curve control points) are planned, not yet implemented.
-The native cursor bridge is available now. Do not mirror closed loops or branched
+Direct reference snapping remains deferred. Do not mirror closed loops or branched
 networks in this milestone; no live symmetry, global reference scan, new
 persistent attachment model or assembly hierarchy is introduced.

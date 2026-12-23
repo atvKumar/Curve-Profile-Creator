@@ -318,14 +318,15 @@ def _part_title(obj):
     role = str(obj.get("cpc_role", "") or "").replace('_', ' ').title()
     arch_name = str(obj.get("cpc_arch_component_name", "") or "")
     if arch_name:
+        if primitive_id == "SEMANTIC_PATH" or (role or primitive_name).casefold() == arch_name.casefold():
+            return arch_name
         return f"{arch_name} • {role or primitive_name}"
     return primitive_name
 
 
 def _part_meta_line(obj):
     anchor_index = int(obj.get("cpc_anchor_index", 0))
-    rotation = math.degrees(float(getattr(obj, "cpc_part_rotation", 0.0)))
-    return f"{'End' if anchor_index else 'Start'} Edit Anchor • Rotation {rotation:.1f}°"
+    return f"Anchor: {'End' if anchor_index else 'Start'}"
 
 
 def _semantic_title(obj):
@@ -336,7 +337,7 @@ def _semantic_title(obj):
 
 def _semantic_meta_line(obj):
     if viewport_semantics.target_kind(obj) == "PROFILE":
-        return "Committed Profile Placement"
+        return "Profile Transform"
     return _part_meta_line(obj)
 
 
@@ -645,17 +646,15 @@ def _draw_selected_semantic_hud(context, obj):
         rows.append((prefix+value_text,color,
                      field.field_id if edit_active and field.editable else "",prefix))
     if edit_active:
-        rows.append(("Drag value • Click to type • Esc exit",_COLOR_MUTED,"",""))
-        rows.append(("Shift fine • Ctrl snap",_COLOR_MUTED,"",""))
+        rows.append(("Drag • Click to type • Esc",_COLOR_MUTED,"",""))
+        rows.append(("Shift Fine • Ctrl Snap",_COLOR_MUTED,"",""))
         if viewport_semantics.target_kind(obj) == "COMPONENT":
             controller=architectural_components.controller_for(obj)
             if controller and controller.get("cpc_arch_component_id") in semantic_paths.EXTENSION_IDS:
-                rows.append(("U/I toggle • F/J fillets • Q equal",_COLOR_MUTED,"",""))
-                rows.append(("G/B direction • repeat F/J for core",_COLOR_MUTED,"",""))
+                rows.append(("U/I Ends • Q Equal • Tab Anchor",_COLOR_MUTED,"",""))
+                rows.append(("G/B Direction • F/J Cycle",_COLOR_MUTED,"",""))
                 if controller.get("cpc_arch_component_id") in {"QUIRK_BEAD","STEP_PROFILE"}:
-                    rows.append(("Shift+Q equal steps/quirks • Tab anchor",_COLOR_MUTED,"",""))
-                else:
-                    rows.append(("Tab anchor • Esc exit",_COLOR_MUTED,"",""))
+                    rows.append(("Shift+Q Equal Steps/Quirks",_COLOR_MUTED,"",""))
             elif controller and controller.get("cpc_arch_component_id")=="QUIRK_BEAD":
                 equal=bool(getattr(controller,"cpc_arch_equal_quirks",False))
                 rows.append(("W/D bead • F/J both quirks" if equal else "W/D bead • F/J start • H/T end",_COLOR_MUTED,"",""))
@@ -663,7 +662,7 @@ def _draw_selected_semantic_hud(context, obj):
             elif any(f.field_id == "scotia_p1_x" for f in fields):
                 rows.append(("W/H size • D/F P1 • J/K P2 • L/T tension",_COLOR_MUTED,"",""))
             else:
-                rows.append(("L/W/H/D/F/J • Tab anchor",_COLOR_MUTED,"",""))
+                rows.append(("Tab Anchor • L/W/H/D/F/J",_COLOR_MUTED,"",""))
         # Reserve the status row even with an empty message. Removing it
         # on hover used to move every dimension under a stationary pointer.
         color = _COLOR_ERROR if _STATE.message.startswith("Error") else _COLOR_MUTED

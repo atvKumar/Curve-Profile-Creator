@@ -17,6 +17,40 @@ pkg = importlib.import_module(ROOT.name)
 pkg.register()
 architectural_components, junctions, library, primitives, viewport_semantics = (importlib.import_module(ROOT.name+"."+name) for name in ("architectural_components","junctions","library","primitives","viewport_semantics"))
 
+class LayoutCapture:
+    """Capture Blender UILayout calls in background, without an OpenGL window."""
+    def __init__(self):
+        self.operators=[]
+        self.props=[]
+        self.labels=[]
+    def box(self): return self
+    def row(self, **kwargs): return self
+    def column(self, **kwargs): return self
+    def grid_flow(self, **kwargs): return self
+    def separator(self): pass
+    def template_icon(self, **kwargs): pass
+    def template_icon_view(self, owner, key, **kwargs): getattr(owner,key)
+    def label(self, **kwargs): self.labels.append(kwargs.get("text",""))
+    def prop(self,owner,key,**kwargs):
+        getattr(owner,key)
+        self.props.append((key,kwargs))
+    def operator(self,ident,**kwargs):
+        from types import SimpleNamespace
+        namespace, name = ident.split(".", 1)
+        getattr(getattr(bpy.ops, namespace), name).get_rna_type()
+        op=SimpleNamespace()
+        self.operators.append((ident,kwargs,op))
+        return op
+
+
+def panel_draw():
+    ui=importlib.import_module(ROOT.name+".ui")
+    methods={name:getattr(ui.CPC_PT_Main,name) for name in (
+        "_draw_build","_draw_selected_part","_draw_construction","_draw_user_profiles",
+        "_draw_sweep","_draw_optimizer","draw")}
+    return type("PanelDraw",(),methods)()
+
+
 class Assembly(unittest.TestCase):
     def setUp(self):
         for obj in list(bpy.data.objects):
@@ -140,13 +174,85 @@ class Assembly(unittest.TestCase):
         self.assertEqual(self.action("FLIP_X"),{'FINISHED'})
         self.close(self.pt(b,0),(1,0,0))
 
-    def test_cursor_snap_moves_selected_anchor_without_creating_junction(self):
-        a=self.line(1,2); a["cpc_anchor_index"]=1
-        self.select(a); self.ctx.scene.cursor.location=(5,7,0)
-        self.assertEqual(self.action("CURSOR"),{'FINISHED'})
-        self.close(self.pt(a,1),(5,7,0))
-        self.close(self.pt(a,0),(4,7,0))
-        self.assertFalse(junctions.endpoint_id(a,1))
+    def test_assembly_no_longer_offers_cursor_snap(self):
+        enum=bpy.ops.cpc.component_assembly.get_rna_type().properties["action"]
+        self.assertEqual({item.identifier for item in enum.enum_items},
+                         {"DUPLICATE","DETACH","FLIP_X","FLIP_Y","MIRROR_X","MIRROR_Y"})
+
+    def test_minimal_build_keeps_all_assembly_tools_and_one_reconnect(self):
+        panel=panel_draw()
+        self.settings.show_commit_advanced=True
+        for custom in (False,True):
+            with self.subTest(custom=custom):
+                a=self.line()
+                if custom:
+                    a["cpc_custom_bezier"]=True
+                    a["cpc_parametric"]=False
+                self.select(a)
+                layout=LayoutCapture()
+                panel._draw_build(layout,self.ctx,self.settings)
+                actions={op.action for ident,_,op in layout.operators if ident=="cpc.component_assembly"}
+                self.assertEqual(actions,{"DUPLICATE","DETACH","FLIP_X","FLIP_Y","MIRROR_X","MIRROR_Y"})
+                self.assertEqual(sum(ident=="cpc.reconnect_touching_endpoints" for ident,_,_ in layout.operators),1)
+                self.assertEqual(sum(key=="maintain_connected_parts" for key,_ in layout.props),1)
+                anchors=[(op.anchor,kwargs.get("depress",False)) for ident,kwargs,op in layout.operators if ident=="cpc.set_edit_anchor"]
+                self.assertEqual(anchors,[(0,True),(1,False)])
+
+        self.ctx.view_layer.objects.active=None
+        layout=LayoutCapture()
+        panel._draw_build(layout,self.ctx,self.settings)
+        self.assertEqual(sum(ident=="cpc.reconnect_touching_endpoints" for ident,_,_ in layout.operators),1)
+
+    def test_all_catalogue_panels_and_library_sweep_draw(self):
+        palette=importlib.import_module(ROOT.name+".component_palette")
+        panel=panel_draw()
+        self.settings.auto_place=False
+        self.settings.show_placement_advanced=True
+        self.settings.ui_tab="BUILD"
+        for group,ident,_,_ in palette.VISIBLE_CATALOGUE:
+            with self.subTest(component=ident):
+                self.assertEqual(bpy.ops.cpc.select_palette_component(component_id=ident),{'FINISHED'})
+                panel.layout=LayoutCapture()
+                panel.draw(self.ctx)
+                operators={o[0] for o in panel.layout.operators}
+                self.assertIn("cpc.place_part" if group=="BASIC" else "cpc.place_architectural_component",operators)
+                props={p[0] for p in panel.layout.props}
+                self.assertTrue({"snap_grid","snap_endpoints","snap_midpoints","snap_tangents"}<=props)
+
+        # Exercise a committed profile and two actual sweep users. The
+        # shared-profile caution must still be visible without duplicate rows.
+        self.select(self.line())
+        self.settings.preserve_bezier=True
+        self.assertEqual(bpy.ops.cpc.commit_profile(profile_name="Panel Test"),{'FINISHED'})
+        profile=self.settings.active_profile
+        geometry=importlib.import_module(ROOT.name+".geometry")
+        self.settings.smooth_by_angle=False
+        from mathutils import Vector
+        for i in range(2):
+            data=bpy.data.curves.new(f"Path{i}","CURVE")
+            data.dimensions="3D"
+            geometry._add_vector_bezier_spline(data,[Vector((0,0,0)),Vector((0,0,1))])
+            path=bpy.data.objects.new(f"Path{i}",data)
+            self.coll.objects.link(path)
+            geometry.apply_sweep_settings(path,self.settings,profile)
+        self.select(path)
+        self.settings.ui_tab="SWEEP"
+        panel.layout=LayoutCapture()
+        panel.draw(self.ctx)
+        self.assertEqual(sum("2 sweeps" in line for line in panel.layout.labels),1)
+        self.assertIn("cpc.optimize_profile",{o[0] for o in panel.layout.operators})
+        self.assertIn("cpc.make_sweep_profile_independent",{o[0] for o in panel.layout.operators})
+        # Source-checkout registration is not an installed extension, so
+        # provide a real disposable library folder instead of extension storage.
+        from tempfile import TemporaryDirectory
+        folder=TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.settings.user_profile_library_path=folder.name
+        self.settings.ui_tab="LIBRARY"
+        panel.layout=LayoutCapture()
+        panel.draw(self.ctx)
+        self.assertIn("cpc.save_user_profile",{o[0] for o in panel.layout.operators})
+        self.assertIn("cpc.load_user_profile",{o[0] for o in panel.layout.operators})
 
     def test_mirror_commit_reopen_recommit(self):
         a,b = self.line(), self.line(1,0,math.pi/4)

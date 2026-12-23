@@ -293,11 +293,11 @@ class CPC_OT_OptimizeProfile(Operator):
         layout.prop(self,"quality")
         layout.prop(self,"show_overrides",icon='TRIA_DOWN' if self.show_overrides else 'TRIA_RIGHT',emboss=False)
         if self.show_overrides:
-            layout.label(text="0 = inherit global; curved values are per span")
+            layout.label(text="0 = Global • curves: per span")
             for item in self.overrides:
                 layout.prop(item,"segments",text=item.label)
-        layout.label(text="Original profile and sweeps are not reassigned.",icon='INFO')
-        layout.label(text="Native generated UVs may differ on the copy.",icon='ERROR')
+        layout.label(text="Original and sweeps unchanged",icon='INFO')
+        layout.label(text="Check generated UVs on copy",icon='ERROR')
 
     def execute(self,context):
         source=bpy.data.objects.get(self.source_name)
