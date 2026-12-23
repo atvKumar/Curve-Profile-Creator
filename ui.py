@@ -431,6 +431,9 @@ class CPC_PT_Main(Panel):
         if settings.measure_dimensions:
             row=layout.row(align=True)
             row.prop(settings,"measure_units",text="")
+            options=layout.row(align=True)
+            options.prop(settings,"measure_show_size",text="W / H",toggle=True)
+            options.prop(settings,"measure_show_junctions",text="Junctions",toggle=True)
             if settings.measure_units in {'ARCH','FRACTION'}:
                 row=layout.row(align=True)
                 row.prop(settings,"measure_fraction_mode",text="")

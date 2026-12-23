@@ -120,7 +120,85 @@ class Dimensions(unittest.TestCase):
         self.settings.measure_units="MM"
         d=m.measure_curve(obj)
         self.assertIn("Length 40.00 mm",m.annotation_rows(self.ctx,obj,d))
-        self.assertTrue(any(r.startswith("X  ") for r in m.rows(self.ctx,obj,d)))
+        self.assertFalse(any(r.startswith("X  ") for r in m.rows(self.ctx,obj,d)))
+        self.settings.measure_show_size=True
+        self.assertTrue(any("W 40.00 mm" in r and "H 0.00 mm" in r for r in m.annotation_rows(self.ctx,obj,d)))
+        self.settings.measure_show_size=False
+
+    def test_optional_size_and_internal_fillet_junctions(self):
+        obj=self.part("OVOLO_PROFILE",{"width":.02,"height":.02,"arc_construction_mode":"FULLNESS",
+                    "shape_mode":"CIRCLE","start_enabled":True,"end_enabled":True,
+                    "start_direction":"CUSTOM","start_angle":-3*math.pi/4,
+                    "end_direction":"CUSTOM","end_angle":math.pi/2})
+        m=self.dimension_module()
+        self.settings.measure_units="MM"
+        self.assertIn("measure_show_size",self.settings.bl_rna.properties.keys())
+        self.assertIn("measure_show_junctions",self.settings.bl_rna.properties.keys())
+        self.settings.measure_show_size=False;self.settings.measure_show_junctions=False
+        d=m.measure_curve(obj)
+        self.assertFalse(any("fillet" in row.lower() or row.startswith("W ") for row in m.annotation_rows(self.ctx,obj,d)))
+        self.settings.measure_show_size=True;self.settings.measure_show_junctions=True
+        labels=m.annotation_rows(self.ctx,obj,d)
+        self.assertTrue(any(row.startswith("W ") and "H " in row for row in labels))
+        angles=dict(m.junction_angles(self.ctx,obj))
+        self.assertAlmostEqual(angles["Start fillet"],45.,places=3)
+        self.assertAlmostEqual(angles["End fillet"],0.,places=3)
+        self.assertTrue(any("Start fillet" in row and "45.00°" in row for row in labels))
+        self.settings.measure_show_size=False;self.settings.measure_show_junctions=False
+
+    def test_attached_junction_angle_is_relative_and_smooth_is_zero(self):
+        j=importlib.import_module(ROOT.name+".junctions")
+        a=self.part("OVOLO_PROFILE",{"width":.02,"height":.02,"arc_construction_mode":"FULLNESS","shape_mode":"CIRCLE"})
+        b=self.part("LINE_PROFILE",{"width":.01})
+        c=self.part("LINE_PROFILE",{"width":.01})
+        b.matrix_world=Matrix.Translation((-.01/math.sqrt(2),-.01/math.sqrt(2),0)) @ Matrix.Rotation(math.pi/4,4,'Z')
+        c.matrix_world=Matrix.Translation((.02,.02,0)) @ Matrix.Rotation(math.pi/2,4,'Z')
+        self.ctx.view_layer.update()
+        j.connect_endpoints(b,1,a,0)
+        j.connect_endpoints(a,1,c,0)
+        m=self.dimension_module()
+        angles=dict(m.junction_angles(self.ctx,a))
+        self.assertAlmostEqual(angles["Start junction"],45.,places=3)
+        self.assertAlmostEqual(angles["End junction"],0.,places=3)
+        self.assertAlmostEqual(dict(m.junction_angles(self.ctx,b))["End junction"],45.,places=3)
+        rigid=Matrix.Rotation(.87,4,'Z') @ Matrix.Diagonal((-1.,1.,1.,1.))
+        self.settings.maintain_connected_parts=False
+        for part in (a,b,c):part.matrix_world=rigid @ part.matrix_world
+        self.ctx.view_layer.update()
+        self.assertAlmostEqual(dict(m.junction_angles(self.ctx,a))["Start junction"],45.,places=3)
+        self.assertAlmostEqual(dict(m.junction_angles(self.ctx,a))["End junction"],0.,places=3)
+        self.settings.maintain_connected_parts=True
+        # A disconnected part at the same location is not a junction.
+        j.clear_object(b)
+        self.assertNotIn("Start junction",dict(m.junction_angles(self.ctx,a)))
+
+    def test_selected_summary_adds_actual_spline_lengths(self):
+        m=self.dimension_module()
+        for selected in self.ctx.selected_objects:selected.select_set(False)
+        a=self.part("LINE_PROFILE",{"width":.04})
+        b=self.part("TORUS_PROFILE",{"width":.04,"arc_depth":.02})
+        c=self.part("LINE_PROFILE",{"width":.01});c.select_set(False)
+        a.select_set(True);b.select_set(True)
+        result=m.selection_summary(self.ctx)
+        self.assertEqual(len(result.items),2)
+        self.assertAlmostEqual(result.total,.1028406679,places=7)
+        self.assertEqual(result.skipped,0)
+        self.settings.measure_units="MM"
+        rows=m.selection_rows(self.ctx,result)
+        self.assertTrue(any("Total" in row and "102.84 mm" in row for row in rows))
+        self.assertTrue(any("40.00 mm" in row for row in rows))
+        self.assertTrue(any("62.84 mm" in row for row in rows))
+        a.cpc_arch_width=.02
+        self.ctx.view_layer.update()
+        self.assertAlmostEqual(m.selection_summary(self.ctx).total,.0828406679,places=7)
+        # Unsupported spline must not contribute a guessed length.
+        curve=bpy.data.curves.new("Nurbs reference",'CURVE')
+        curve.dimensions='3D';spline=curve.splines.new('NURBS');spline.points.add(3)
+        bad=bpy.data.objects.new("Nurbs reference",curve);self.ctx.collection.objects.link(bad);bad.select_set(True)
+        updated=m.selection_summary(self.ctx)
+        self.assertEqual(updated.skipped,1)
+        self.assertEqual(len(updated.items),2)
+        self.assertAlmostEqual(updated.total,.0828406679,places=7)
 
     def test_connected_paths_include_neighbours_but_not_unattached_parts(self):
         junctions=importlib.import_module(ROOT.name+".junctions")
@@ -152,6 +230,8 @@ class Dimensions(unittest.TestCase):
         m=self.dimension_module()
         self.assertEqual(set(m.connected_parts(self.ctx,host)),{host,guest})
         self.assertEqual(set(m.connected_parts(self.ctx,guest)),{host,guest})
+        self.assertAlmostEqual(dict(m.junction_angles(self.ctx,host))["Hosted junction"],90.,places=3)
+        self.assertAlmostEqual(dict(m.junction_angles(self.ctx,guest))["Start hosted"],90.,places=3)
         guest.hide_set(True)
         self.assertEqual(m.connected_parts(self.ctx,host),[host])
         guest.hide_set(False)

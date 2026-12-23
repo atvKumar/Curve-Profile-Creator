@@ -213,6 +213,41 @@ selected spline length. No curve reconstruction or new scene objects.
 Annotation samples are only for placement; the measurement continues
 using adaptive cubic integration.
 
+## Optional measurements, stable placement and selection totals (Dev 9)
+
+When Dimensions is enabled the Profile header exposes two small toggles,
+both off by default: W/H and Junctions. W/H gives true world X/Y curve
+extents (and Z if nonplanar). Junctions gives the unsigned tangent turn,
+with 0° for a smooth continuation, 90° for a right-angle join and 180°
+for reversal. It measures actual transformed endpoint tangents at
+coincident CPC endpoint junctions and internal turns between semantic
+end fillets and their adjoining core. The reported angle is invariant
+under rigid rotation/reflection. At a hosted interior point, the host
+has two possible travel directions, so report the smaller angle between
+the tangent lines (0–90°) using the existing sampled host frame. Branch
+angles at a common endpoint are listed; detached components are omitted.
+
+With multiple Bézier/Poly curve objects selected the overlay docks a
+compact list to the upper-right, showing each measured component's
+original spline length and the combined total. The total sums unrounded
+native curve measurements, then formats once in the selected units.
+Unsupported curves are counted separately and do not contribute.
+Optional W/H and junction details may appear within the list. Very long
+lists are clipped to available viewport rows with an explicit omission
+count; the total still includes all supported selected curves. A bounded
+per-object measurement cache retains results across redraws and
+invalidates on transform/control/recipe changes.
+
+Initial placement favours the upper-right where the exterior permits.
+A clear accepted label follows the selected projected anchor at its
+previous screen-relative offset, using less clearance to retain than to
+choose a position. Obstructions invalidate it; tight views dock the
+label at the upper-right and require extra clearance to return to
+inline placement. This hysteresis reduces zoom-time side switching
+without animating a label through the profile. No permanent annotations
+or new geometry schema. Interactive visual performance on Blender 5.3
+remains a maintainer validation step.
+
 ## Implementation
 
 Reflection uses the existing authoritative component world matrix and the
@@ -234,7 +269,7 @@ Run from a complete source checkout:
 
 The revised candidate passes the 65 unit tests, 8 direct-control and
 directional-recipe tests, 14 assembly/angle/UI tests, 19 size-tool integration tests, six draw-math tests,
-eight native Bézier integration tests, eight parametric Trim/Split tests, fifteen Dimensions tests, and five exterior-placement unit tests
+eight native Bézier integration tests, eight parametric Trim/Split tests, eighteen Dimensions tests, and nine exterior-placement unit tests
 on the available Blender 4.3.2 background runtime, including mirror
 Commit/Reopen/Recommit and reflected packed parameter edits. The signed
 packed-turn regression fails with the old implementation and passes with the

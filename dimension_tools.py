@@ -5,6 +5,7 @@ or geometry edits. Circle quantities are analytic CPC recipe measurements;
 length and bounds are measured from the actual authored spline.
 """
 from dataclasses import dataclass
+from collections import OrderedDict
 from fractions import Fraction
 import json
 import math
@@ -18,7 +19,8 @@ from . import interaction_units, primitive_geometry
 # cubic spans. Integrate the speed of the actual cubic, not sampled chords.
 _NODES=(.1834346424956498,.5255324099163290,.7966664774136267,.9602898564975363)
 _WEIGHTS=(.3626837833783620,.3137066458778873,.2223810344533745,.1012285362903763)
-_CACHE=None
+_CACHE=OrderedDict()
+_CACHE_LIMIT=128
 
 
 @dataclass
@@ -152,7 +154,6 @@ def _circle_arc(obj, spans, linear, origin, lengths):
 
 def measure_curve(obj):
     """Measure original spline centerline in world Blender units."""
-    global _CACHE
     spans,anchors,ends=_controls(obj)
     matrix=obj.matrix_world
     key=(obj.as_pointer(),tuple(tuple(row) for row in matrix),
@@ -160,7 +161,11 @@ def measure_curve(obj):
          tuple(tuple(v) for v in anchors),
          tuple(tuple(v) for v in ends) if ends else None,
          obj.get("cpc_primitive_id"),obj.get("cpc_parameters"),obj.get("cpc_parametric"))
-    if _CACHE is not None and key==_CACHE[0]:return _CACHE[1]
+    pointer=obj.as_pointer()
+    cached=_CACHE.get(pointer)
+    if cached is not None and key==cached[0]:
+        _CACHE.move_to_end(pointer)
+        return cached[1]
     from .size_tools import _cubic_extrema,_bounds
     origin=matrix.translation.copy()
     linear=matrix.to_3x3()
@@ -197,7 +202,9 @@ def measure_curve(obj):
     arc=_circle_arc(obj,spans,linear,origin,lengths)
     result=Dimensions(sum(lengths),dims.x,dims.y,dims.z,low+origin,high+origin,
                       a,b,chord,depth,bearing,tangent_angle,arc)
-    _CACHE=(key,result)
+    _CACHE[pointer]=(key,result)
+    _CACHE.move_to_end(pointer)
+    while len(_CACHE)>_CACHE_LIMIT:_CACHE.popitem(last=False)
     return result
 
 
@@ -238,12 +245,38 @@ def format_context(context,value):
     return format_value(metres,mode,settings.measure_denominator,settings.measure_fraction_mode=='BEST')
 
 
+def selected_targets(context):
+    if context.mode!='OBJECT':return []
+    return sorted((obj for obj in context.selected_objects
+                   if obj.type=='CURVE' and not obj.get("cpc_preview")),
+                  key=lambda p:(int(p.get("cpc_seq",0)),p.name))
+
+
 def target(context):
-    obj=context.object
-    if (context.mode=='OBJECT' and obj and obj.type=='CURVE' and obj.select_get()
-            and not obj.get("cpc_preview")):
-        return obj
-    return None
+    parts=selected_targets(context)
+    if context.object in parts:return context.object
+    return parts[0] if parts else None
+
+
+@dataclass
+class SelectionItem:
+    obj: object
+    dimensions: Dimensions
+
+
+@dataclass
+class SelectionSummary:
+    items: tuple
+    total: float
+    skipped: int
+
+
+def selection_summary(context,parts=None):
+    measured=[];skipped=0
+    for obj in selected_targets(context) if parts is None else parts:
+        try:measured.append(SelectionItem(obj,measure_curve(obj)))
+        except ValueError:skipped+=1
+    return SelectionSummary(tuple(measured),math.fsum(x.dimensions.length for x in measured),skipped)
 
 
 def connected_parts(context,obj):
@@ -298,7 +331,112 @@ def is_straight(d):
             abs(d.length-d.chord)<=max(1e-10,d.length*1e-6))
 
 
-def annotation_rows(context,obj,d):
+def _span_tangent(span,end):
+    a,b,c,d=span
+    directions=(d-c,d-b,d-a) if end else (b-a,c-a,d-a)
+    return next((v for v in directions if v.length>1e-12),None)
+
+
+def _endpoint_outward(obj,end):
+    try:spans,_,ends=_controls(obj)
+    except ValueError:return None
+    if not spans or ends is None:return None
+    tangent=_span_tangent(spans[-1] if end else spans[0],end)
+    if tangent is None:return None
+    world=obj.matrix_world.to_3x3() @ tangent
+    return world if end else -world
+
+
+def _turn(u,v,axis=False):
+    """Unsigned change of direction: smooth = 0°, reversal = 180°.
+
+    At a hosted interior junction the host has two directions, so the
+    unoriented tangent-line angle (0–90°) is used instead.
+    """
+    if u is None or v is None or u.length<1e-12 or v.length<1e-12:return None
+    a,b=u.normalized(),v.normalized()
+    angle=math.degrees(math.atan2(a.cross(b).length,a.dot(b)))
+    return min(angle,180-angle) if axis else angle
+
+
+def junction_angles(context,obj,parts=None):
+    """Actual world tangent angles at semantic joints, including fillets."""
+    from . import junctions, library
+    result=[]
+    def add(label,angle):
+        if angle is not None:result.append((label,angle))
+    try:spans,_,ends=_controls(obj)
+    except ValueError:return result
+    if ends is None:return result
+    # Integrated semantic fillets are actual outer line spans. Measure
+    # both adjacent native handles, including rotation/reflection/scale.
+    if obj.get("cpc_parametric") and obj.get("cpc_primitive_id")=="SEMANTIC_PATH":
+        try:p=json.loads(obj.get("cpc_parameters","{}"))
+        except (ValueError,TypeError):p={}
+        matrix=obj.matrix_world.to_3x3()
+        def between(i):
+            a=_span_tangent(spans[i],1);b=_span_tangent(spans[i+1],0)
+            return _turn(matrix @ a if a is not None else None,matrix @ b if b is not None else None)
+        if len(spans)>=2 and p.get("start_enabled"):add("Start fillet",between(0))
+        if len(spans)>=2 and p.get("end_enabled"):add("End fillet",between(len(spans)-2))
+    if not obj.get("cpc_part"):return result
+    parts=connected_parts(context,obj) if parts is None else parts
+    others=[p for p in parts if p!=obj]
+    members=junctions.members_map(parts)
+    tolerance=context.scene.cpc_settings.merge_tolerance
+    for end in (0,1):
+        prefix="End" if end else "Start"
+        tangent=_endpoint_outward(obj,end)
+        pos=library.object_endpoint_world(obj,end)
+        ident=junctions.endpoint_id(obj,end)
+        if ident:
+            for other,other_end in members.get(ident,()):
+                if other==obj or (pos-library.object_endpoint_world(other,other_end)).length>tolerance:continue
+                v=_endpoint_outward(other,other_end)
+                add(prefix+" junction",_turn(tangent,-v if v is not None else None))
+        hosted=junctions.hosted_attachment(obj,end)
+        if hosted:
+            host=next((p for p in others if p.get("cpc_component_id")==hosted["host_component_id"]),None)
+            frame=junctions.host_frame_world(host,hosted) if host else None
+            if frame and (pos-frame[0]).length<=tolerance:
+                add(prefix+" hosted",_turn(tangent,frame[1],axis=True))
+    for guest,endpoint,record in junctions.hosted_children(obj,objects=parts):
+        frame=junctions.host_frame_world(obj,record)
+        if frame and (library.object_endpoint_world(guest,endpoint)-frame[0]).length<=tolerance:
+            add("Hosted junction",_turn(frame[1],_endpoint_outward(guest,endpoint),axis=True))
+    return result
+
+
+def _optional_rows(context,obj,d,parts=None):
+    settings=context.scene.cpc_settings
+    f=lambda n:format_context(context,n)
+    result=[]
+    if settings.measure_show_size:
+        result.append(f"W {f(d.width)}  •  H {f(d.height)}")
+        if d.thickness>max(1e-9,max(d.width,d.height)*1e-6):result.append(f"Z {f(d.thickness)}")
+    if settings.measure_show_junctions:
+        # Preserve all distinct neighbour angles on a branched endpoint.
+        groups={}
+        for label,angle in junction_angles(context,obj,parts):
+            groups.setdefault(label,[]).append(angle)
+        for label,angles in groups.items():
+            result.append(label+"  "+", ".join(f"{a:.2f}°" for a in angles))
+    return result
+
+
+def selection_rows(context,summary):
+    f=lambda n:format_context(context,n)
+    result=[f"Total length  {f(summary.total)}",
+            f"{len(summary.items)} selected curves"+(f" • {summary.skipped} unsupported" if summary.skipped else "")]
+    for i,item in enumerate(summary.items,1):
+        obj,d=item.obj,item.dimensions
+        name=obj.get("cpc_arch_component_name") or obj.get("cpc_primitive_name") or obj.name
+        result.append(f"{i}. {name}  {f(d.length)}")
+        result.extend("    "+row for row in _optional_rows(context,obj,d))
+    return result
+
+
+def annotation_rows(context,obj,d,parts=None):
     """Primary on-curve callout, not an X/Y or chord measurement."""
     f=lambda n:format_context(context,n)
     result=["Length "+f(d.length)]
@@ -310,25 +448,24 @@ def annotation_rows(context,obj,d):
         if d.bearing is not None:result.append(f"Angle {d.bearing:.2f}°")
     elif d.tangent_angle is not None and d.tangent_angle>1e-4:
         result.append(f"End tangents {d.tangent_angle:.2f}°")
+    result.extend(_optional_rows(context,obj,d,parts))
     if obj.modifiers:result.append("Original spline")
     return result
 
 
-def rows(context,obj,d):
+def rows(context,obj,d,parts=None):
     """Compact fallback readout if a clear viewport callout cannot fit."""
     f=lambda n:format_context(context,n)
     name=obj.get("cpc_arch_component_name") or obj.get("cpc_primitive_name") or obj.name
     result=[f"Dimensions • {name}",f"Spline length  {f(d.length)}"]
     if is_straight(d):
-        result.append(f"X  {f(d.width)}   Y  {f(d.height)}")
-        if d.thickness>max(1e-9,max(d.width,d.height)*1e-6):
-            result.append(f"Z  {f(d.thickness)}")
         if d.bearing is not None:result.append(f"Angle  {d.bearing:.2f}°")
     elif d.arc:
         a=d.arc;prefix="Core " if a.core_only else ""
         result.append(f"{prefix}Radius  {f(a.radius)}   Sweep  {a.sweep:.2f}°")
     elif d.tangent_angle is not None and d.tangent_angle>1e-4:
         result.append(f"Endpoint tangent angle  {d.tangent_angle:.2f}°")
+    result.extend(_optional_rows(context,obj,d,parts))
     if obj.modifiers:result.append("Authored spline • modifiers ignored")
     return result
 
@@ -358,7 +495,6 @@ def register():
 
 
 def unregister():
-    global _CACHE
-    _CACHE=None
+    _CACHE.clear()
     bpy.types.VIEW3D_MT_object.remove(_draw_menu)
     bpy.utils.unregister_class(CPC_OT_Dimensions)

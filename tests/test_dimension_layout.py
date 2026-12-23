@@ -53,6 +53,45 @@ class OutsidePlacement(unittest.TestCase):
         self.assertAlmostEqual(anchor[1],50)
         self.assertEqual(tangent,(1.,0.))
 
+    def test_free_label_prefers_upper_right(self):
+        p=self.plan((150,150),(1,0),[[(120,150),(180,150)]],(60,30),(0,0,400,400))
+        self.assertIsNotNone(p)
+        self.assertGreater((p.box[0]+p.box[2])/2,150)
+        self.assertGreater((p.box[1]+p.box[3])/2,150)
+
+    def test_small_zoom_keeps_previous_relative_position(self):
+        view=(0,0,500,500)
+        p=self.plan((200,200),(1,0),[[(160,200),(240,200)]],(70,30),view)
+        self.assertIsNotNone(p)
+        q=self.plan((203,205),(1,0),[[(153,205),(253,205)]],(70,30),view,previous=p)
+        self.assertIsNotNone(q)
+        self.assertAlmostEqual(q.box[0]-p.box[0],3,places=5)
+        self.assertAlmostEqual(q.box[1]-p.box[1],5,places=5)
+        self.assertEqual(q.crossings,0)
+
+    def test_boundary_hysteresis_keeps_clear_label(self):
+        paths=[[(160,200),(240,200)]]
+        view=(0,0,500,500)
+        p=self.plan((200,200),(1,0),paths,(70,30),view)
+        x,y,X,Y=p.box
+        # Obstacle approaches the top edge to within 4 px; it has not
+        # reached the label or its leader. Do not bounce to another side.
+        q=self.plan((200,200),(1,0),paths+[[(x,Y+4),(X,Y+4)]],(70,30),view,previous=p)
+        for a,b in zip(q.box,p.box):self.assertAlmostEqual(a,b,places=7)
+        self.assertEqual(q.crossings,0)
+
+    def test_prior_location_is_rejected_when_obstructed(self):
+        view=(0,0,500,500)
+        paths=[[(160,200),(240,200)]]
+        p=self.plan((200,200),(1,0),paths,(70,30),view)
+        self.assertIsNotNone(p)
+        x,y,X,Y=p.box
+        obstacle=[(x-20,(y+Y)/2),(X+20,(y+Y)/2)]
+        q=self.plan((200,200),(1,0),paths+[obstacle],(70,30),view,previous=p)
+        self.assertIsNotNone(q)
+        self.assertNotEqual(q.box,p.box)
+        self.assertEqual(q.crossings,0)
+
     def test_no_room_returns_none_not_clipped_text(self):
         p=self.plan((10,10),(1,0),[[(0,10),(20,10)]],(80,25),(0,0,40,40))
         self.assertIsNone(p)

@@ -113,7 +113,7 @@ def anchor_on_paths(paths,view):
     return b,_unit((b[0]-a[0],b[1]-a[1]))
 
 
-def place_callout(anchor,tangent,paths,label_size,view,*,preferred=None,reserved=(),clearance=6.):
+def place_callout(anchor,tangent,paths,label_size,view,*,preferred=None,reserved=(),clearance=6.,previous=None):
     """Find a readable label/leader, testing actual connected path segments."""
     w,h=label_size
     if w>view[2]-view[0] or h>view[3]-view[1] or not _contains(view,anchor):return None
@@ -121,9 +121,40 @@ def place_callout(anchor,tangent,paths,label_size,view,*,preferred=None,reserved
     segments=[(a,b,_segment_box(a,b)) for path in clean for a,b in zip(path,path[1:])]
     points=[p for path in clean for p in path]
     hull=_hull(points)
+    def make_box(x,y):return (x-w/2,y-h/2,x+w/2,y+h/2)
+    def valid_box(box):
+        return (view[0]<=box[0] and view[1]<=box[1] and box[2]<=view[2] and box[3]<=view[3]
+                and not _contains(box,anchor) and not any(_overlap(box,r) for r in reserved))
+    def leader_end(box):
+        return min(max(anchor[0],box[0]),box[2]),min(max(anchor[1],box[1]),box[3])
+    def evaluate(box,margin,outside=None):
+        if not valid_box(box):return None
+        expanded=(box[0]-margin,box[1]-margin,box[2]+margin,box[3]+margin)
+        if any(_overlap(bounds,expanded) and _segment_hits_box(a,b,expanded) for a,b,bounds in segments):return None
+        end=leader_end(box)
+        v=_unit((end[0]-anchor[0],end[1]-anchor[1]))
+        dist=math.dist(anchor,end)
+        start=(anchor[0]+v[0]*min(clearance,dist),anchor[1]+v[1]*min(clearance,dist))
+        bounds=_segment_box(start,end)
+        crossings=sum(_segment_cross(start,end,a,b) for a,b,sb in segments if _overlap(sb,bounds))
+        return Callout(box,anchor,end,_outside(box,hull) if outside is None else outside,crossings)
+    # Hysteresis: keep the accepted screen-relative offset as the curve
+    # moves or zooms. Require less clearance to retain a legal position
+    # than to choose a new one. Do not re-rank two nearly equal locations
+    # every redraw. If the translated label cannot fit, keep its last
+    # screen location before searching for an alternative.
+    if previous is not None and previous.crossings==0:
+        cx=(previous.box[0]+previous.box[2])/2
+        cy=(previous.box[1]+previous.box[3])/2
+        dx,dy=anchor[0]-previous.anchor[0],anchor[1]-previous.anchor[1]
+        for x,y in ((cx+dx,cy+dy),(cx,cy)):
+            held=evaluate(make_box(x,y),max(1.5,clearance*.45))
+            if held and held.crossings==0:return held
+
     normal=_unit((-tangent[1],tangent[0]))
     pref=_unit(preferred if preferred is not None else normal)
-    directions=[normal,(-normal[0],-normal[1]),pref,(-pref[0],-pref[1])]
+    upper_right=_unit((1.,1.))
+    directions=[upper_right,normal,(-normal[0],-normal[1]),pref,(-pref[0],-pref[1])]
     directions.extend((math.cos(i*math.tau/16),math.sin(i*math.tau/16)) for i in range(16))
     positions=[]
     # A few expanding offsets plus the four outside bounding-box sides.
@@ -143,27 +174,21 @@ def place_callout(anchor,tangent,paths,label_size,view,*,preferred=None,reserved
         key=(round(x,2),round(y,2))
         if key in seen:continue
         seen.add(key)
-        box=(x-w/2,y-h/2,x+w/2,y+h/2)
-        if box[0]<view[0] or box[1]<view[1] or box[2]>view[2] or box[3]>view[3]:continue
-        if any(_overlap(box,r) for r in reserved):continue
-        if _contains(box,anchor):continue
+        box=make_box(x,y)
+        if not valid_box(box):continue
         outside=_outside(box,hull)
         direction=_unit((x-anchor[0],y-anchor[1]))
-        end=(min(max(anchor[0],box[0]),box[2]),min(max(anchor[1],box[1]),box[3]))
+        end=leader_end(box)
         # Small preference for the normal/circle exterior, but actual
         # leader distance and connected outline dominate.
-        score=math.dist(anchor,end)+7*(1-pref[0]*direction[0]-pref[1]*direction[1])
+        score=(math.dist(anchor,end)+5*(1-pref[0]*direction[0]-pref[1]*direction[1])
+               +30*(1-upper_right[0]*direction[0]-upper_right[1]*direction[1]))
         candidates.append((not outside,score,box,end))
     best=None;rank=None
     for inside,score,box,end in sorted(candidates,key=lambda q:q[:2]):
-        expanded=(box[0]-clearance,box[1]-clearance,box[2]+clearance,box[3]+clearance)
-        if any(_overlap(bounds,expanded) and _segment_hits_box(a,b,expanded) for a,b,bounds in segments):continue
-        v=_unit((end[0]-anchor[0],end[1]-anchor[1]))
-        dist=math.dist(anchor,end)
-        start=(anchor[0]+v[0]*min(clearance,dist),anchor[1]+v[1]*min(clearance,dist))
-        bounds=_segment_box(start,end)
-        crossings=sum(_segment_cross(start,end,a,b) for a,b,sb in segments if _overlap(sb,bounds))
-        result=Callout(box,anchor,end,not inside,crossings)
+        result=evaluate(box,clearance,not inside)
+        if result is None:continue
+        crossings=result.crossings
         if crossings==0:return result
         candidate_rank=(crossings,inside,score)
         if rank is None or candidate_rank<rank:best,rank=result,candidate_rank

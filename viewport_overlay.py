@@ -52,6 +52,7 @@ _STATE = ViewportInteractionState()
 _UNSET = object()
 _DIM_HIT_RECTS = {}
 _HUD_RECTS = {}
+_MEASURE_CALL_OUTS = {}
 
 
 # Restrained functional colors distinguish hover/active state without
@@ -263,6 +264,7 @@ def clear_modal(owner=None):
     _STATE.anchor_index = 0
     _DIM_HIT_RECTS.clear()
     _HUD_RECTS.clear()
+    _MEASURE_CALL_OUTS.clear()
     tag_redraw_all()
 
 
@@ -687,92 +689,138 @@ def _draw_selected_semantic_hud(context, obj):
 
 
 def _draw_measurements(context):
-    """Place the selected length first, clear of the connected outline."""
-    obj=dimension_tools.target(context)
-    if not obj:
-        _draw_hud_rows(context,[("Dimensions",_COLOR_TEXT,"",""),
-                                ("Select a Bézier or Poly curve",_COLOR_MUTED,"","")])
-        return
-    try:
-        d=dimension_tools.measure_curve(obj)
-    except ValueError as exc:
-        _draw_hud_rows(context,[("Dimensions",_COLOR_TEXT,"",""),(str(exc),_COLOR_MUTED,"","")])
-        return
-
-    def fallback():
-        labels=dimension_tools.rows(context,obj,d)
-        _draw_hud_rows(context,[(text,_COLOR_TEXT if i==0 else _COLOR_MUTED,"","")
-                                for i,text in enumerate(labels)])
-
-    # Project actual sampled paths separately: no fake bridge across splines,
-    # or over a section behind the camera. Only placement uses samples.
-    project=lambda p:view3d_utils.location_3d_to_region_2d(
-        context.region,context.space_data.region_3d,p,default=None)
+    """Stable exterior label for one curve; docked summary for selection."""
+    key=_view_key(context)
     ui=_ui_scale(context)
     left,right,margin=_hud_available(context)
     view=(left,margin,right,context.region.height-margin)
-    if view[2]<=view[0] or view[3]<=view[1]:
-        fallback();return
-    def projected_paths(part):
-        result=[]
-        for path in dimension_tools.world_paths(part):
-            chunk=[]
-            for p in path:
-                pos=project(p)
-                if pos is None or not all(math.isfinite(x) for x in pos):
-                    if chunk:result.append(chunk);chunk=[]
-                else:chunk.append(tuple(pos))
-            if chunk:result.append(chunk)
-        return result
-    selected=projected_paths(obj)
-    frame=dimension_layout.anchor_on_paths(selected,view)
-    if frame is None:
-        fallback();return
-    anchor,tangent=frame
-    paths=list(selected)
-    for part in dimension_tools.connected_parts(context,obj):
-        if part!=obj:paths.extend(projected_paths(part))
-    preferred=None
-    if d.arc:
-        center=project(d.arc.center)
-        if center is not None:preferred=(anchor[0]-center.x,anchor[1]-center.y)
-
-    labels=dimension_tools.annotation_rows(context,obj,d)
-    pad=7*ui
+    available_width=right-left
+    available_height=view[3]-view[1]
+    if available_width<70*ui or available_height<50*ui:return
+    _DIM_HIT_RECTS[key]={}
+    _HUD_RECTS.pop(key,None)
     font=0
-    sizes=[(14 if i==0 else 12)*ui for i in range(len(labels))]
-    line_heights=[size*1.5 for size in sizes]
-    _font_setup(font,sizes[0])
-    try:
+    pad=7*ui
+
+    def prepare(labels,*,docked=False):
+        """Keep the total and selected count visible on short viewports."""
+        strings=list(labels)
+        if docked:
+            max_lines=max(2,int((available_height-2*pad-3*ui)/(18*ui)))
+            if len(strings)>max_lines:
+                omitted=len(strings)-max_lines+1
+                strings=strings[:max_lines-1]+[f"… {omitted} more rows"]
+        sizes=[(14 if i==0 else 12)*ui for i in range(len(strings))]
+        line_heights=[size*1.5 for size in sizes]
+        max_text=max(40*ui,min(available_width-2*pad,460*ui if docked else available_width))
+        if docked:
+            # Middle ellipsis preserves the numeric length at the right
+            # even when Blender object/component names are long.
+            for i,(text,size) in enumerate(zip(strings,sizes)):
+                blf.size(font,size)
+                if blf.dimensions(font,text)[0]<=max_text:continue
+                lo=(len(text)+1)//2;hi=lo
+                while lo>0 or hi<len(text):
+                    if lo>0:lo-=1
+                    if hi<len(text):hi+=1
+                    short=text[:lo]+"…"+text[hi:]
+                    if blf.dimensions(font,short)[0]<=max_text:
+                        strings[i]=short;break
+                else:strings[i]="…"
         widths=[]
-        for text,size in zip(labels,sizes):
+        for text,size in zip(strings,sizes):
             blf.size(font,size);widths.append(blf.dimensions(font,text)[0])
-        width=max(widths)+pad*2
-        height=sum(line_heights)+pad*2
-        plan=dimension_layout.place_callout(anchor,tangent,paths,(width,height),view,
-                        preferred=preferred,clearance=6*ui)
-        if plan is None or plan.crossings:
-            # Never lose length just because the inline label cannot fit.
-            fallback();return
-        key=_view_key(context)
-        _DIM_HIT_RECTS[key]={}
-        _HUD_RECTS.pop(key,None)
-        x,y,X,Y=plan.box
+        return strings,sizes,line_heights,max(widths)+2*pad,sum(line_heights)+2*pad
+
+    def draw_card(prepared,box,plan=None):
+        strings,sizes,line_heights,_,_=prepared
+        x,y,X,Y=box
         color=_COLOR_PREVIEW
-        _pixel_polyline([plan.anchor,plan.leader_end],color,1.5)
-        # Short endpoint mark identifies the measured spline without
-        # displaying a chord/depth or a radius line through other parts.
-        ax,ay=plan.anchor
-        _rectangle(ax-2*ui,ay-2*ui,ax+2*ui,ay+2*ui,color)
+        if plan is not None:
+            _pixel_polyline([plan.anchor,plan.leader_end],color,1.5)
+            ax,ay=plan.anchor
+            _rectangle(ax-2*ui,ay-2*ui,ax+2*ui,ay+2*ui,color)
         _rectangle(x,y,X,Y,_COLOR_PANEL)
         _rectangle(x,Y-1.5*ui,X,Y,color)
         yy=Y-pad
-        for i,(text,size,line_h) in enumerate(zip(labels,sizes,line_heights)):
+        for i,(text,size,line_h) in enumerate(zip(strings,sizes,line_heights)):
             blf.size(font,size)
             blf.color(font,*(_COLOR_TEXT if i==0 else _COLOR_MUTED))
-            blf.position(font,x+pad,yy-size,0)
-            blf.draw(font,text)
+            blf.position(font,x+pad,yy-size,0);blf.draw(font,text)
             yy-=line_h
+
+    def dock(labels):
+        prepared=prepare(labels,docked=True)
+        width,height=prepared[-2:]
+        if width>available_width or height>available_height:
+            _draw_hud_rows(context,[(text,_COLOR_TEXT if i==0 else _COLOR_MUTED,"","")
+                                     for i,text in enumerate(labels)])
+            return
+        draw_card(prepared,(right-width,view[3]-height,right,view[3]))
+
+    _font_setup(font,14*ui)
+    try:
+        selected_objects=dimension_tools.selected_targets(context)
+        if len(selected_objects)>1:
+            _MEASURE_CALL_OUTS.pop(key,None)
+            summary=dimension_tools.selection_summary(context,selected_objects)
+            dock(dimension_tools.selection_rows(context,summary))
+            return
+        obj=dimension_tools.target(context)
+        if not obj:
+            _MEASURE_CALL_OUTS.pop(key,None)
+            dock(["Dimensions","Select a Bézier or Poly curve"]);return
+        try:d=dimension_tools.measure_curve(obj)
+        except ValueError as exc:
+            _MEASURE_CALL_OUTS.pop(key,None)
+            dock(["Dimensions",str(exc)]);return
+        identity=(context.scene.as_pointer(),obj.as_pointer())
+        old=_MEASURE_CALL_OUTS.get(key)
+        previous=old[1] if old and old[0]==identity else None
+        was_docked=bool(old and old[0]==identity and old[2])
+        parts=dimension_tools.connected_parts(context,obj)
+        labels=dimension_tools.annotation_rows(context,obj,d,parts)
+
+        def fallback():
+            _MEASURE_CALL_OUTS[key]=(identity,None,True)
+            dock(labels)
+
+        project=lambda p:view3d_utils.location_3d_to_region_2d(
+            context.region,context.space_data.region_3d,p,default=None)
+        def projected_paths(part):
+            result=[]
+            for path in dimension_tools.world_paths(part):
+                chunk=[]
+                for p in path:
+                    pos=project(p)
+                    if pos is None or not all(math.isfinite(x) for x in pos):
+                        if chunk:result.append(chunk);chunk=[]
+                    else:chunk.append(tuple(pos))
+                if chunk:result.append(chunk)
+            return result
+        selected=projected_paths(obj)
+        frame=dimension_layout.anchor_on_paths(selected,view)
+        if frame is None:fallback();return
+        anchor,tangent=frame
+        paths=list(selected)
+        for part in parts:
+            if part!=obj:paths.extend(projected_paths(part))
+        preferred=None
+        if d.arc:
+            center=project(d.arc.center)
+            if center is not None:preferred=(anchor[0]-center.x,anchor[1]-center.y)
+        prepared=prepare(labels)
+        width,height=prepared[-2:]
+        # A docked label needs additional clearance before returning to
+        # an inline placement. This prevents flashing at tight zoom limits.
+        plan=dimension_layout.place_callout(anchor,tangent,paths,(width,height),view,
+                    preferred=preferred,clearance=(11 if was_docked else 6)*ui,previous=previous)
+        if plan is None or plan.crossings:
+            fallback();return
+        _MEASURE_CALL_OUTS[key]=(identity,plan,False)
+        if len(_MEASURE_CALL_OUTS)>32:
+            for stale in list(_MEASURE_CALL_OUTS)[:-32]:_MEASURE_CALL_OUTS.pop(stale,None)
+        draw_card(prepared,plan.box,plan)
     finally:
         _font_teardown(font)
 
@@ -780,6 +828,7 @@ def _draw_measurements(context):
 def _draw_2d():
     context = bpy.context
     measure=bool(getattr(_settings(context),"measure_dimensions",False)) and not _modal_active_here(context)
+    if not measure:_MEASURE_CALL_OUTS.pop(_view_key(context),None)
     if not enabled(context) and not measure:
         _DIM_HIT_RECTS.pop(_view_key(context),None)
         _HUD_RECTS.pop(_view_key(context),None)
@@ -848,6 +897,7 @@ def remove_handlers():
         _HANDLER_2D = None
     _DIM_HIT_RECTS.clear()
     _HUD_RECTS.clear()
+    _MEASURE_CALL_OUTS.clear()
     tag_redraw_all()
 
 

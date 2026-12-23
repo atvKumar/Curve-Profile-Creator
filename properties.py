@@ -827,6 +827,16 @@ class CPC_PG_Settings(PropertyGroup):
         description="Show read-only measurements of the active curve",
         update=_update_viewport_guides,
     )
+    measure_show_size: BoolProperty(
+        name="W / H", default=False,
+        description="Show the selected component's actual world X/Y extents",
+        update=_update_viewport_guides,
+    )
+    measure_show_junctions: BoolProperty(
+        name="Junction Angles", default=False,
+        description="Show relative turns at connected endpoints and internal fillets (0 degrees is tangent)",
+        update=_update_viewport_guides,
+    )
     measure_units: EnumProperty(
         name="Dimension Units", default='SCENE', update=_update_viewport_guides,
         items=(('SCENE',"Scene","Use Blender scene units"),
