@@ -1,6 +1,6 @@
 EXTENSION_VERSION = "0.5.1"
 
-from . import user_profiles, properties, connected_transforms, viewport_overlay, operators, profile_optimizer, ui
+from . import user_profiles, properties, connected_transforms, viewport_overlay, operators, profile_optimizer, size_tools, ui
 
 
 def register():
@@ -10,11 +10,13 @@ def register():
     connected_transforms.register()
     operators.register()
     profile_optimizer.register()
+    size_tools.register()
     ui.register()
 
 
 def unregister():
     ui.unregister()
+    size_tools.unregister()
     profile_optimizer.unregister()
     operators.unregister()
     viewport_overlay.shutdown()

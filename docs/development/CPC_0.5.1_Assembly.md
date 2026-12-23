@@ -54,6 +54,32 @@ component is selected. Repeated shortcut explanations are moved to the
 placement HUD or collapsed Placement Settings. Library and Sweep use concise
 labels; shared-profile and copy-UV warnings remain visible.
 
+## Hidden size tools
+
+In Object Mode, F3 searches for **CPC: Paste Polygon Size** (Shift+Alt+P)
+and **CPC: Fit Profile to Size** (Shift+Alt+F). No sidebar controls are added.
+
+- Copy a catalogue size such as `Size: 5/8″ x 13/16″.` or type it directly.
+  Bare numbers mean inches; explicit mm/cm/m and inch/foot units are supported.
+  Swap X/Y exchanges the dimensions; the dialog previews millimetres.
+- Paste Polygon Size creates a single wire-display, non-rendering mesh quad
+  from world origin towards +X/+Y, using the scene unit scale. Its vertices
+  can be used by Blender's normal snapping tools.
+- Select one committed CPC profile, or select it together with a single
+  axis-aligned rectangle on the same XY plane. Fit Profile to Size defaults
+  to the selected rectangle when present, or a pasted virtual rectangle
+  otherwise. The latter starts at XY origin on the profile plane.
+- Fit uniformly enlarges or reduces the profile to fit inside the rectangle,
+  preserving proportions and centering it. Move Only centers without resizing;
+  it may exceed the rectangle. No automatic rotation, nonuniform stretch, or
+  component-by-component edit is performed.
+- Fit measures actual authored polyline and Bézier extrema rather than
+  handle bounds. Existing rotation, flips and object transforms are retained.
+  It updates canonical CPC profile placement, keeping authoritative recipes
+  editable and updating shared sweep users. Linked/shared curve datablocks,
+  nonplanar profiles, modified/beveled curves and non-axis-aligned rectangles
+  are rejected. Normal Blender undo is supported.
+
 ## Implementation
 
 Reflection uses the existing authoritative component world matrix and the
@@ -66,10 +92,11 @@ respect reflected handedness. No geometry schema or sweep engine changes.
 Run from a complete source checkout:
 - `python -m unittest discover -s tests -p 'test_*.py'`
 - `blender -b --factory-startup --python-exit-code 1 --python tests/g7_assembly_integration.py`
+- `blender -b --factory-startup --python-exit-code 1 --python tests/g8_size_integration.py`
 - `python tools/build_release.py --blender <path-to-blender>`
 
-The revised candidate passes the existing 61 unit tests, 8 direct-control and
-directional-recipe tests, and 14 assembly/angle/UI tests
+The revised candidate passes the 65 unit tests, 8 direct-control and
+directional-recipe tests, 14 assembly/angle/UI tests, and 8 size-tool integration tests
 on the available Blender 4.3.2 background runtime, including mirror
 Commit/Reopen/Recommit and reflected packed parameter edits. The signed
 packed-turn regression fails with the old implementation and passes with the
