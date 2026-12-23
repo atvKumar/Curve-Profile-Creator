@@ -15,7 +15,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
 from bpy_extras import view3d_utils
 
-from . import interaction_units, library, viewport_semantics, architectural_components, semantic_paths, placement_parameters, dimension_tools
+from . import interaction_units, library, viewport_semantics, architectural_components, semantic_paths, placement_parameters, dimension_tools, dimension_layout
 
 
 _HANDLER_3D = None
@@ -687,7 +687,7 @@ def _draw_selected_semantic_hud(context, obj):
 
 
 def _draw_measurements(context):
-    """Read-only HUD plus native screen-space dimension leaders."""
+    """Place the selected length first, clear of the connected outline."""
     obj=dimension_tools.target(context)
     if not obj:
         _draw_hud_rows(context,[("Dimensions",_COLOR_TEXT,"",""),
@@ -698,87 +698,83 @@ def _draw_measurements(context):
     except ValueError as exc:
         _draw_hud_rows(context,[("Dimensions",_COLOR_TEXT,"",""),(str(exc),_COLOR_MUTED,"","")])
         return
-    labels=dimension_tools.rows(context,obj,d)
-    _draw_hud_rows(context,[(text,_COLOR_TEXT if i==0 else _COLOR_MUTED,"","")
-                            for i,text in enumerate(labels)])
+
+    def fallback():
+        labels=dimension_tools.rows(context,obj,d)
+        _draw_hud_rows(context,[(text,_COLOR_TEXT if i==0 else _COLOR_MUTED,"","")
+                                for i,text in enumerate(labels)])
+
+    # Project actual sampled paths separately: no fake bridge across splines,
+    # or over a section behind the camera. Only placement uses samples.
     project=lambda p:view3d_utils.location_3d_to_region_2d(
         context.region,context.space_data.region_3d,p,default=None)
-    ui=_ui_scale(context);color=_COLOR_SECONDARY;arc_color=_COLOR_PREVIEW
+    ui=_ui_scale(context)
     left,right,margin=_hud_available(context)
-    top=context.region.height-margin
-    label_boxes=[]
-    if _HUD_RECTS.get(_view_key(context)):label_boxes.append(_HUD_RECTS[_view_key(context)])
-    def inside(p):
-        return p is not None and left<=p.x<=right and margin<=p.y<=top
-    def line(a,b,c=color):
-        if inside(a) and inside(b):_pixel_polyline([tuple(a),tuple(b)],c,1.25)
-    def text_at(p,text,c):
-        if not inside(p):return
-        _font_setup(0,12*ui)
-        try:
-            w,h=blf.dimensions(0,text)
-            x,y=p.x-w/2,p.y+4*ui
-            box=(x-3*ui,y-3*ui,x+w+3*ui,y+h+3*ui)
-            if box[0]<left or box[2]>right or box[1]<margin or box[3]>top:return
-            if any(box[0]<b[2] and box[2]>b[0] and box[1]<b[3] and box[3]>b[1] for b in label_boxes):return
-            label_boxes.append(box)
-            blf.color(0,*c);blf.position(0,x,y,0);blf.draw(0,text)
-        finally:_font_teardown(0)
-    def dim(a,b,offset,text,c=color):
-        if not inside(a) or not inside(b):return
-        delta=b-a
-        if delta.length<28*ui:return
-        v=delta.normalized();n=Vector((-v.y,v.x));q=a+offset;r=b+offset
-        if not inside(q) or not inside(r):return
-        if offset.length>0:
-            line(a,q,c);line(b,r,c)
-        line(q,r,c)
-        # Small perpendicular drafting ticks instead of large arrow heads.
-        for p in (q,r):line(p-n*4*ui,p+n*4*ui,c)
-        text_at((q+r)*.5,text,c)
-    f=lambda n:dimension_tools.format_context(context,n)
-
-    # Radius, chord and central angle belong to the circular core, not
-    # necessarily the endpoints of optional outer fillets.
+    view=(left,margin,right,context.region.height-margin)
+    if view[2]<=view[0] or view[3]<=view[1]:
+        fallback();return
+    def projected_paths(part):
+        result=[]
+        for path in dimension_tools.world_paths(part):
+            chunk=[]
+            for p in path:
+                pos=project(p)
+                if pos is None or not all(math.isfinite(x) for x in pos):
+                    if chunk:result.append(chunk);chunk=[]
+                else:chunk.append(tuple(pos))
+            if chunk:result.append(chunk)
+        return result
+    selected=projected_paths(obj)
+    frame=dimension_layout.anchor_on_paths(selected,view)
+    if frame is None:
+        fallback();return
+    anchor,tangent=frame
+    paths=list(selected)
+    for part in dimension_tools.connected_parts(context,obj):
+        if part!=obj:paths.extend(projected_paths(part))
+    preferred=None
     if d.arc:
-        a=d.arc;start,end,crown,center=map(project,(a.start,a.end,a.crown,a.center))
-        if inside(start) and inside(end):
-            v=end-start
-            if v.length>1e-6:
-                n=Vector((-v.y,v.x)).normalized()
-                if crown is not None and (crown-(start+end)*.5).dot(n)>0:n=-n
-                dim(start,end,n*16*ui,"C "+f(a.chord),arc_color)
-        if inside(center) and inside(crown):
-            line(center,start,arc_color);line(center,end,arc_color)
-            dim(center,crown,Vector((0,0)),"R "+f(a.radius),arc_color)
-            # Draw angle arc along the actual central sweep, including
-            # major arcs; smaller screen spans leave angle in the HUD.
-            r=a.start-a.center
-            axis=r.cross(a.crown-a.center)
-            if axis.length>1e-10 and (crown-center).length>50*ui:
-                from mathutils import Quaternion
-                axis.normalize()
-                points=[project(a.center+Quaternion(axis,math.radians(a.sweep)*i/24)@r*.30)
-                        for i in range(25)]
-                for u,v in zip(points,points[1:]):line(u,v,arc_color)
-                text_at(points[12],f"{a.sweep:.2f}°",arc_color)
-        if inside(start) and inside(end) and inside(crown):
-            dim(project((a.start+a.end)*.5),crown,Vector((0,0)),"D "+f(a.depth),color)
-    # World-axis extents, not local unrotated parameter values.
-    lo,hi=d.low,d.high
-    if d.width>1e-12:
-        a,b=project(lo),project(Vector((hi.x,lo.y,lo.z)))
-        if a is not None and b is not None:dim(a,b,Vector((0,-34*ui)),"X "+f(d.width))
-    if d.height>1e-12:
-        a,b=project(Vector((hi.x,lo.y,lo.z))),project(Vector((hi.x,hi.y,lo.z)))
-        if a is not None and b is not None:dim(a,b,Vector((34*ui,0)),"Y "+f(d.height))
-    if not d.arc and d.start is not None and d.end is not None and d.chord>1e-12:
-        a,b=project(d.start),project(d.end)
-        if a is not None and b is not None:
-            delta=b-a
-            if delta.length>1e-6:
-                n=Vector((-delta.y,delta.x)).normalized()
-                dim(a,b,n*16*ui,"C "+f(d.chord),arc_color)
+        center=project(d.arc.center)
+        if center is not None:preferred=(anchor[0]-center.x,anchor[1]-center.y)
+
+    labels=dimension_tools.annotation_rows(context,obj,d)
+    pad=7*ui
+    font=0
+    sizes=[(14 if i==0 else 12)*ui for i in range(len(labels))]
+    line_heights=[size*1.5 for size in sizes]
+    _font_setup(font,sizes[0])
+    try:
+        widths=[]
+        for text,size in zip(labels,sizes):
+            blf.size(font,size);widths.append(blf.dimensions(font,text)[0])
+        width=max(widths)+pad*2
+        height=sum(line_heights)+pad*2
+        plan=dimension_layout.place_callout(anchor,tangent,paths,(width,height),view,
+                        preferred=preferred,clearance=6*ui)
+        if plan is None or plan.crossings:
+            # Never lose length just because the inline label cannot fit.
+            fallback();return
+        key=_view_key(context)
+        _DIM_HIT_RECTS[key]={}
+        _HUD_RECTS.pop(key,None)
+        x,y,X,Y=plan.box
+        color=_COLOR_PREVIEW
+        _pixel_polyline([plan.anchor,plan.leader_end],color,1.5)
+        # Short endpoint mark identifies the measured spline without
+        # displaying a chord/depth or a radius line through other parts.
+        ax,ay=plan.anchor
+        _rectangle(ax-2*ui,ay-2*ui,ax+2*ui,ay+2*ui,color)
+        _rectangle(x,y,X,Y,_COLOR_PANEL)
+        _rectangle(x,Y-1.5*ui,X,Y,color)
+        yy=Y-pad
+        for i,(text,size,line_h) in enumerate(zip(labels,sizes,line_heights)):
+            blf.size(font,size)
+            blf.color(font,*(_COLOR_TEXT if i==0 else _COLOR_MUTED))
+            blf.position(font,x+pad,yy-size,0)
+            blf.draw(font,text)
+            yy-=line_h
+    finally:
+        _font_teardown(font)
 
 
 def _draw_2d():

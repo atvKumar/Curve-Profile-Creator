@@ -246,24 +246,89 @@ def target(context):
     return None
 
 
+def connected_parts(context,obj):
+    """Visible topology-connected CPC parts, including hosted attachments.
+
+    Scope to the selected part's Build/Edit session. A coincident but
+    detached component does not become part of the annotation envelope.
+    """
+    if not obj.get("cpc_part"):return [obj]
+    from . import junctions
+    keys=("cpc_owner_profile_id","cpc_build_session_id")
+    owner=next(((key,obj.get(key)) for key in keys if obj.get(key)),None)
+    candidates=[p for p in junctions.component_objects()
+                if p.type=='CURVE' and p.name in context.scene.objects
+                and (owner is None or p.get(owner[0])==owner[1])]
+    connected=junctions.connected_objects(obj,objects=candidates,
+                 tolerance=context.scene.cpc_settings.merge_tolerance)
+    visible=[p for p in connected if p==obj or p.visible_get(view_layer=context.view_layer)]
+    return [obj]+sorted((p for p in visible if p!=obj),key=lambda p:(int(p.get("cpc_seq",0)),p.name))
+
+
+def world_paths(obj,steps=12):
+    """Lightweight visual samples of authored splines for label placement.
+
+    These samples only locate annotation leaders and obstacles; the
+    displayed length still uses accurate cubic integration.
+    """
+    matrix=obj.matrix_world
+    paths=[]
+    for spline in obj.data.splines:
+        if spline.type=='POLY':
+            pts=[matrix @ p.co.to_3d() for p in spline.points]
+            if spline.use_cyclic_u and pts:pts.append(pts[0].copy())
+            if pts:paths.append(pts)
+        elif spline.type=='BEZIER':
+            pts=list(spline.bezier_points)
+            if not pts:continue
+            path=[matrix @ pts[0].co]
+            count=len(pts) if spline.use_cyclic_u and len(pts)>1 else len(pts)-1
+            for i in range(count):
+                a,b=pts[i],pts[(i+1)%len(pts)]
+                p,q,r,z=(matrix @ v for v in (a.co,a.handle_right,b.handle_left,b.co))
+                for j in range(1,steps+1):
+                    t=j/steps;u=1-t
+                    path.append(u**3*p+3*u*u*t*q+3*u*t*t*r+t**3*z)
+            paths.append(path)
+    return paths
+
+
+def is_straight(d):
+    return (d.arc is None and d.chord is not None and
+            abs(d.length-d.chord)<=max(1e-10,d.length*1e-6))
+
+
+def annotation_rows(context,obj,d):
+    """Primary on-curve callout, not an X/Y or chord measurement."""
+    f=lambda n:format_context(context,n)
+    result=["Length "+f(d.length)]
+    if d.arc:
+        a=d.arc
+        prefix="Core " if a.core_only else ""
+        result.append(f"{prefix}R {f(a.radius)}  •  {a.sweep:.2f}°")
+    elif is_straight(d):
+        if d.bearing is not None:result.append(f"Angle {d.bearing:.2f}°")
+    elif d.tangent_angle is not None and d.tangent_angle>1e-4:
+        result.append(f"End tangents {d.tangent_angle:.2f}°")
+    if obj.modifiers:result.append("Original spline")
+    return result
+
+
 def rows(context,obj,d):
+    """Compact fallback readout if a clear viewport callout cannot fit."""
     f=lambda n:format_context(context,n)
     name=obj.get("cpc_arch_component_name") or obj.get("cpc_primitive_name") or obj.name
-    result=[f"Dimensions • {name}",f"Spline length  {f(d.length)}",
-            f"X  {f(d.width)}   Y  {f(d.height)}"]
-    if d.thickness>max(1e-9,max(d.width,d.height)*1e-6):
-        result.append(f"Z  {f(d.thickness)}")
-    if d.arc:
+    result=[f"Dimensions • {name}",f"Spline length  {f(d.length)}"]
+    if is_straight(d):
+        result.append(f"X  {f(d.width)}   Y  {f(d.height)}")
+        if d.thickness>max(1e-9,max(d.width,d.height)*1e-6):
+            result.append(f"Z  {f(d.thickness)}")
+        if d.bearing is not None:result.append(f"Angle  {d.bearing:.2f}°")
+    elif d.arc:
         a=d.arc;prefix="Core " if a.core_only else ""
-        if a.core_only:result.append(f"Core spline length  {f(a.length)}")
-        result.append(f"{prefix}Circular length  {f(a.ideal_length)}")
-        result.extend([f"{prefix}Chord  {f(a.chord)}   Depth  {f(a.depth)}",
-                       f"{prefix}Radius  {f(a.radius)}   Sweep  {a.sweep:.2f}°"])
-    elif d.chord is not None:
-        result.append(f"Chord  {f(d.chord)}")
-        if d.depth is not None and d.depth>1e-9:result.append(f"Depth  {f(d.depth)}")
-        if d.tangent_angle is not None and d.tangent_angle>1e-4:result.append(f"Endpoint tangent angle  {d.tangent_angle:.2f}°")
-    if d.bearing is not None:result.append(f"Chord angle  {d.bearing:.2f}°")
+        result.append(f"{prefix}Radius  {f(a.radius)}   Sweep  {a.sweep:.2f}°")
+    elif d.tangent_angle is not None and d.tangent_angle>1e-4:
+        result.append(f"Endpoint tangent angle  {d.tangent_angle:.2f}°")
     if obj.modifiers:result.append("Authored spline • modifiers ignored")
     return result
 

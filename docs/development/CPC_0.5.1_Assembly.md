@@ -190,6 +190,29 @@ modal tools. Turn Dimensions off to restore the previous selected-part HUD.
   were references for interactions and annotations, not source copied
   into CPC.
 
+## Exterior dimension callouts (Dev 8)
+
+The active curve gets one compact on-object length callout, anchored to
+a point on its actual visible spline. Circular cores add radius and
+central sweep; noncircular curves may show endpoint tangent angle (not
+a circular sweep). Chord, depth, circular approximation vs ideal length
+comparisons, and X/Y extents are no longer displayed for curved
+components. Straight components show length and chord orientation;
+X/Y/Z remain available in the compact fallback readout.
+
+The outside-placement heuristic traverses actual coincident endpoint
+junctions and hosted attachments within the active selection's session.
+Only visible connected parts contribute obstacle paths. Detached
+components do not contribute solely because their endpoints coincide.
+Projected sampled paths form a conservative exterior envelope; candidate
+label positions test the available viewport, path clearance, and
+leader crossings. The nearest clear exterior position is preferred.
+When the exterior is outside the viewport, a clear internal location
+may be used. When no clear callout fits, the HUD always retains the
+selected spline length. No curve reconstruction or new scene objects.
+Annotation samples are only for placement; the measurement continues
+using adaptive cubic integration.
+
 ## Implementation
 
 Reflection uses the existing authoritative component world matrix and the
@@ -211,7 +234,7 @@ Run from a complete source checkout:
 
 The revised candidate passes the 65 unit tests, 8 direct-control and
 directional-recipe tests, 14 assembly/angle/UI tests, 19 size-tool integration tests, six draw-math tests,
-eight native Bézier integration tests, eight parametric Trim/Split tests, and eleven Dimensions tests
+eight native Bézier integration tests, eight parametric Trim/Split tests, fifteen Dimensions tests, and five exterior-placement unit tests
 on the available Blender 4.3.2 background runtime, including mirror
 Commit/Reopen/Recommit and reflected packed parameter edits. The signed
 packed-turn regression fails with the old implementation and passes with the

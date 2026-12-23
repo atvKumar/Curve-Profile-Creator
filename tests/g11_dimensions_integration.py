@@ -102,6 +102,61 @@ class Dimensions(unittest.TestCase):
         self.assertTrue(any("″" in row for row in m.rows(self.ctx,obj,after)))
         self.assertEqual(m.format_value(.0254*(11+15.99/16),"ARCH",denominator=16),"1′ 0″")
 
+    def test_curve_labels_prioritize_actual_length_and_omit_chord_depth_size(self):
+        obj=self.part("TORUS_PROFILE",{"width":.04,"arc_depth":.02,"arc_construction_mode":"ARC_DEPTH"})
+        m=self.dimension_module()
+        self.settings.measure_units="MM"
+        d=m.measure_curve(obj)
+        rows=m.rows(self.ctx,obj,d)
+        self.assertIn("Spline length  62.84 mm",rows)
+        self.assertFalse(any("Chord" in r or "Depth" in r or r.startswith("X  ") for r in rows))
+        self.assertTrue(any("Radius" in r and "180.00°" in r for r in rows))
+        self.assertIn("Length 62.84 mm",m.annotation_rows(self.ctx,obj,d))
+        self.assertTrue(any("R 20.00 mm" in r and "180.00°" in r for r in m.annotation_rows(self.ctx,obj,d)))
+
+    def test_line_labels_use_actual_length(self):
+        obj=self.part("LINE_PROFILE",{"width":.04})
+        m=self.dimension_module()
+        self.settings.measure_units="MM"
+        d=m.measure_curve(obj)
+        self.assertIn("Length 40.00 mm",m.annotation_rows(self.ctx,obj,d))
+        self.assertTrue(any(r.startswith("X  ") for r in m.rows(self.ctx,obj,d)))
+
+    def test_connected_paths_include_neighbours_but_not_unattached_parts(self):
+        junctions=importlib.import_module(ROOT.name+".junctions")
+        a=self.part("LINE_PROFILE",{"width":.04})
+        b=self.part("TORUS_PROFILE",{"width":.04,"arc_depth":.02})
+        c=self.part("LINE_PROFILE",{"width":.02})
+        b.matrix_world=Matrix.Translation((.04,0,0))
+        c.matrix_world=Matrix.Translation((.08,0,0))
+        self.ctx.view_layer.update()
+        junctions.connect_endpoints(a,1,b,0)
+        m=self.dimension_module()
+        self.assertEqual(set(m.connected_parts(self.ctx,a)),{a,b})
+        self.assertNotIn(c,m.connected_parts(self.ctx,a))
+        path=m.world_paths(b)[0]
+        self.assertGreater(len(path),5)
+        self.assertAlmostEqual(path[0].x,.04,places=6)
+        self.assertAlmostEqual(path[-1].x,.08,places=6)
+        self.assertAlmostEqual(max(p.y for p in path),.02,places=6)
+        junctions.clear_object(b)
+        self.assertEqual(m.connected_parts(self.ctx,a),[a])
+
+    def test_hosted_midpoint_branch_is_part_of_envelope(self):
+        junctions=importlib.import_module(ROOT.name+".junctions")
+        host=self.part("LINE_PROFILE",{"width":.04})
+        guest=self.part("LINE_PROFILE",{"width":.02})
+        guest.matrix_world=Matrix.Translation((.02,0,0)) @ Matrix.Rotation(math.pi/2,4,'Z')
+        self.ctx.view_layer.update()
+        junctions.set_hosted_attachment(guest,0,host)
+        m=self.dimension_module()
+        self.assertEqual(set(m.connected_parts(self.ctx,host)),{host,guest})
+        self.assertEqual(set(m.connected_parts(self.ctx,guest)),{host,guest})
+        guest.hide_set(True)
+        self.assertEqual(m.connected_parts(self.ctx,host),[host])
+        guest.hide_set(False)
+        self.assertEqual(set(m.connected_parts(self.ctx,host)),{host,guest})
+
     def test_elliptical_and_nonuniform_scaled_arcs_do_not_claim_radius(self):
         obj=self.part("TORUS_PROFILE",{"width":.04,"height":.012,"shape_mode":"ELLIPSE",
                                        "arc_construction_mode":"FULLNESS","fullness":1.})
