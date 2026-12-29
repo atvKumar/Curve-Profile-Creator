@@ -42,7 +42,7 @@ def scene_parameters(settings, component_id=None):
         "tread2": settings.arch_tread2,
         "rise2": settings.arch_rise2,
         "equal_steps": settings.arch_equal_steps,
-        **{key:getattr(settings, "arch_"+key) for key in scotia_geometry.OPTION_KEYS+semantic_paths.KEYS},
+        **{key:getattr(settings, "arch_"+key) for key in scotia_geometry.OPTION_KEYS+semantic_paths.KEYS+semantic_paths.BEZIER_KEYS},
     })
 
 
@@ -238,7 +238,7 @@ def _params_from_controller(controller):
         "tread2": controller.cpc_arch_tread2,
         "rise2": controller.cpc_arch_rise2,
         "equal_steps": controller.cpc_arch_equal_steps,
-        **{key:getattr(controller, "cpc_arch_"+key) for key in scotia_geometry.OPTION_KEYS+semantic_paths.KEYS},
+        **{key:getattr(controller, "cpc_arch_"+key) for key in scotia_geometry.OPTION_KEYS+semantic_paths.KEYS+semantic_paths.BEZIER_KEYS},
     })
 
 
@@ -281,6 +281,9 @@ def _set_controller_rna(controller, params):
         if "path_kind" in params:
             controller.cpc_arch_shape_mode = str(params.get("shape_mode","ELLIPSE"))
             for key in semantic_paths.KEYS:
+                setattr(controller,"cpc_arch_"+key,params[key])
+        if params.get("path_kind")=="BEZIER_PROFILE":
+            for key in semantic_paths.BEZIER_KEYS:
                 setattr(controller,"cpc_arch_"+key,params[key])
         if "scotia_mode" in params:
             for key in scotia_geometry.OPTION_KEYS:
@@ -551,6 +554,10 @@ def update_instance(controller, context=None):
             # Regenerate in construction direction. Endpoint-junction propagation
             # carries each dimensional change through the remaining recipe members
             # and, when Maintain Connected Parts is enabled, through external users.
+            # Free handle edits change tangent directions, not endpoint positions.
+            # Do not rotate endpoint-linked parts; interior hosted branches still follow.
+            handles_only=(component_id=="BEZIER_PROFILE" and
+                          abs(params["width"]-previous_params["width"])<1e-10)
             for obj, item in ordered_pairs:
                 p = item.part.parameters
                 snapshot = primitives._junction_snapshot()
@@ -577,6 +584,7 @@ def update_instance(controller, context=None):
                     tolerance=tolerance,
                     include_external=maintain,
                     internal_instance_id=instance_id,
+                    propagate_endpoint=not handles_only,
                 )
 
         # Rebase the complete connected result so the selected child's chosen

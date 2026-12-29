@@ -1,6 +1,28 @@
 # Curve Profile Creator — Development Roadmap
 
-## Roadmap
+## 0.6.0 Dev 1 • Private assembly build
+
+- In Object Mode choose Assembly → New Assembly. Add Profile, Place Profile and click to position each moulding. Add Board creates a guide. Close Profile adds reversible returns. Set Origin places the path crosshair. Preview Output hides guides.
+- Commit creates one native multi-spline sweep profile. Recommit keeps existing sweep references. Caps may misfill touching or overlapping outlines. Assembly optimization is deferred.
+- Use Library → Assemblies to load a self-contained .cpcassembly. Assembly → Edit Assembly reopens it. Save to Library creates a new preset by default. Existing .cpcprofile files retain their format.
+- Background checks only. Test the interactive canvas on Blender 5.2 and 5.3 before production use. The developer checkpoint includes docs/development/CPC_0.6.0_Dev1.md.
+
+
+## Current priorities after 0.5.2 Dev 5a
+
+Proposed sequence for profile assemblies. This is planned work.
+
+1. Combine completed open or closed profiles as editable copies with stable identities. Keep source profiles intact.
+2. Position, rotate, flip and snap members. Store local matrices, anchors and directed connections. Save and reopen the assembly.
+3. Preview edits on demand (JIT). Propagate changes to attached members. Confirm in place or cancel cleanly.
+4. Resize from fixed anchors, preserving designated trim dimensions. Test a casing with a separate bead.
+5. Support nested assemblies, shared paths and multiple sweep paths. Retain independent optimized output.
+6. Add reusable library presets, scene placement and replacement.
+7. Return to adaptive fitting, recognition, catalogue testing and image tracing.
+
+Keep Boolean and freeform drawing tools outside assembly editing.
+
+## Historical roadmap
 
 ### 0.5.0 — G6 feature freeze
 

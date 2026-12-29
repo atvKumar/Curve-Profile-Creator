@@ -43,6 +43,7 @@ s.smooth_by_angle=False
 s.sweep_path_mode='AUTO'
 s.fill_caps=False
 s.path_resolution=8
+s.sweep_keep_edit=False  # explicitly exercise the select-result workflow
 
 # Mesh extraction and editable native path; original mesh survives.
 mesh=bpy.data.meshes.new("G5_Source")

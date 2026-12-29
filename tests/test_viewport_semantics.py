@@ -324,6 +324,15 @@ class ViewportSemanticFieldTests(unittest.TestCase):
         self.assertIn("resize_state", state)
         self.assertEqual(state["resize_state"]["width"], 0.2)
 
+    def test_reopened_component_roundoff(self):
+        component = basic_component()
+        component.scale = (-.9999867, -.9999867, -1.0)
+        state = viewport_semantics.capture_edit_state(component, "part_size")
+        self.assertEqual(state["kind"], "COMPONENT_SIZE")
+        component.scale = (.999, 1.0, 1.0)
+        with self.assertRaisesRegex(ValueError, "Object Scale"):
+            viewport_semantics.capture_edit_state(component, "part_size")
+
     def test_component_size_capture_rejects_non_neutral_object_scale(self):
         component = basic_component()
         component.scale = (1.5, 1.5, 1.5)

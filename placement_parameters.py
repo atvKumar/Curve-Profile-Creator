@@ -87,6 +87,12 @@ def _architectural_core_parameters(component_id: str, values: Mapping | None = N
     values = dict(values or {})
     arc_mode = str(values.get("arc_construction_mode", "ARC_DEPTH") or "ARC_DEPTH").upper()
 
+    if component_id == "BEZIER_PROFILE":
+        return (PlacementParameter("W","width","Chord","WIDTH_OR_CHORD"),
+                PlacementParameter("D","bezier_start_x","Start X","SIGNED_LENGTH"),
+                PlacementParameter("F","bezier_start_y","Start Y","SIGNED_LENGTH"),
+                PlacementParameter("J","bezier_end_x","End X","SIGNED_LENGTH"),
+                PlacementParameter("K","bezier_end_y","End Y","SIGNED_LENGTH"))
     if component_id == "STEP_PROFILE":
         return (
             PlacementParameter("W","step_tread","Tread","MEMBER_SIZE"),

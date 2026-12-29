@@ -37,6 +37,18 @@ class Sizes(unittest.TestCase):
     def close(self,actual,expected):
         for a,b in zip(actual,expected): self.assertAlmostEqual(a,b,places=6)
 
+    def test_recipe_scale_roundoff(self):
+        pt=profile_transforms
+        pose=Matrix.Translation((.025,.016,0)) @ Matrix.Rotation(.64,4,'Z')
+        for scale in (.9999867, .75):
+            original=pose @ Matrix.Diagonal((-scale,scale,1.,1.))
+            data=pt.matrix_to_data(original)
+            record=pt.normalize_recipe_records([dict(matrix_world=data)],Matrix.Identity(4))[0]
+            expected=pose @ Matrix.Diagonal((-1.,1.,1.,1.)) if scale>.99 else original
+            for item in (record,dict(matrix_profile=data)):
+                result=pt.recipe_record_world_matrix(item,Matrix.Identity(4))
+                self.assertLess(pt.matrix_max_abs_error(result,expected),1e-6)
+
     def rectangle(self,size,swap=False):
         self.assertIn("paste_polygon_size",dir(bpy.ops.cpc))
         self.assertEqual(bpy.ops.cpc.paste_polygon_size(size=size,swap_xy=swap),{'FINISHED'})

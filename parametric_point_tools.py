@@ -14,7 +14,7 @@ from mathutils import Matrix, Vector
 from . import (architectural_components, architectural_recipes, connected_transforms,
                junctions, library, operators, primitive_geometry, semantic_paths)
 
-_SUPPORTED={"LINE_PROFILE","OVOLO_PROFILE","CAVETTO_PROFILE","TORUS_PROFILE"}
+_SUPPORTED={"LINE_PROFILE","OVOLO_PROFILE","CAVETTO_PROFILE","TORUS_PROFILE","BEZIER_PROFILE"}
 _LEGACY={"LINE":"LINE_PROFILE","OVOLO":"OVOLO_PROFILE",
          "CAVETTO":"CAVETTO_PROFILE","TORUS":"TORUS_PROFILE"}
 
@@ -54,7 +54,7 @@ def component_parameters(context,obj):
         kind=_LEGACY.get(obj.get("cpc_primitive_id"))
         params=json.loads(obj.get("cpc_parameters","{}"))
     if kind not in _SUPPORTED:
-        raise ValueError("Trim/Split supports Line, Ovolo, Cavetto and Torus")
+        raise ValueError("Trim/Split supports Line, Ovolo, Cavetto, Torus and Bézier Profile")
     p=architectural_recipes.normalize_parameters(kind,params)
     if p["start_enabled"] or p["end_enabled"]:
         raise ValueError("Trim/Split currently requires a component without optional end extensions")
@@ -90,6 +90,19 @@ def _line_piece(p,start,end):
     length=(end-start).length
     if length<1e-6:raise ValueError("Trim or split would make a component too short")
     return Piece("LINE_PROFILE",dict(p,width=length,height=length,start_enabled=False,end_enabled=False),_frame(start,end))
+
+
+def _bezier_piece(p,points):
+    """Rebase an exact de Casteljau span onto its new chord."""
+    start,h0,h1,end=points
+    width=(end-start).length
+    if width<1e-6:raise ValueError("Trim or split would make a Bézier chord too short")
+    frame=_frame(start,end)
+    inverse=frame.inverted()
+    a,b=inverse@h0,inverse@h1
+    params=dict(p,width=width,bezier_start_x=a.x,bezier_start_y=a.y,
+                bezier_end_x=b.x-width,bezier_end_y=b.y)
+    return Piece("BEZIER_PROFILE",params,frame)
 
 
 def _circle(kind,p):
@@ -163,6 +176,22 @@ def plan(context,obj,index,t,action):
             retained=_line_piece(p,point,b) if trim==0 else _line_piece(p,a,point)
             return Plan((retained,),point,fraction,trim)
         left,right=_line_piece(p,a,point),_line_piece(p,point,b)
+    elif kind=="BEZIER_PROFILE":
+        if index!=0 or not 1e-6<t<1-1e-6:
+            raise ValueError("Choose an interior Bézier point")
+        a,b=obj.data.splines[0].bezier_points
+        p0,h0,h1,p1=a.co.copy(),a.handle_right.copy(),b.handle_left.copy(),b.co.copy()
+        q0,q1,q2=p0.lerp(h0,t),h0.lerp(h1,t),h1.lerp(p1,t)
+        r0,r1=q0.lerp(q1,t),q1.lerp(q2,t)
+        point=r0.lerp(r1,t);fraction=t
+        if action=="TRIM":
+            # Choose the closer endpoint in the actual world-space profile.
+            m=obj.matrix_world.to_3x3()
+            trim=0 if (m@(point-p0)).length < (m@(point-p1)).length else 1
+            points=(point,r1,q2,p1) if trim==0 else (p0,q0,r0,point)
+            return Plan((_bezier_piece(p,points),),point,t,trim)
+        left=_bezier_piece(p,(p0,q0,r0,point))
+        right=_bezier_piece(p,(point,r1,q2,p1))
     elif kind=="TORUS_PROFILE" and p["arc_construction_mode"]=="FULLNESS" and (
             (index==0 and t>=1-1e-5) or (index==1 and t<=1e-5)):
         left,right,point=_ellipse_crown(p);fraction=.5

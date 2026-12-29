@@ -37,6 +37,7 @@ class ViewportInteractionState:
     area_ptr: int = 0
     region_ptr: int = 0
     object_ptr: int = 0
+    axis_refs: tuple = ()
     snap_kind: str = ""
     snap_label: str = ""
     snap_world: tuple | None = None
@@ -78,7 +79,7 @@ def _settings(context):
 def enabled(context):
     settings = _settings(context)
     return bool(settings and (getattr(settings, "viewport_guides", True) or
-                             (_STATE.owner in {"DRAW_PROFILE","INSERT_CURVE_POINT"} and _modal_active_here(context))))
+                             ((_STATE.owner in {"DRAW_PROFILE","INSERT_CURVE_POINT","BEZIER_HANDLES"} or _STATE.mode=="COMPONENT_EDIT") and _modal_active_here(context))))
 
 
 def format_length(context, value):
@@ -109,6 +110,7 @@ def tag_redraw_all(context=None):
 
 def begin_modal(owner, *, title="", mode="PLACE", mouse_region=(0.0, 0.0), area_ptr=0, region_ptr=0):
     ensure_handlers()
+    _STATE.axis_refs=()
     _STATE.active = True
     _STATE.owner = str(owner or "")
     _STATE.title = str(title or "")
@@ -242,6 +244,7 @@ def update_dimension_edit(*, mouse_region=None, hover_field=None, active_field=N
 def clear_modal(owner=None):
     if owner and _STATE.owner and str(owner) != _STATE.owner:
         return
+    _STATE.axis_refs=()
     _STATE.active = False
     _STATE.owner = ""
     _STATE.title = ""
@@ -553,10 +556,13 @@ def _draw_screen_markers(context, selected, modal_here):
                 _marker(context, ends[anchor], "CURSOR", _COLOR_PREVIEW, 9.0)
         elif len(ends) == 1 and _STATE.snap_world is None:
             _marker(context, ends[0], "CURSOR", _COLOR_PREVIEW, 7.0)
-        for left,co,right in _STATE.preview_handles:
+        two_handles = _STATE.owner == "BEZIER_HANDLES" or _STATE.mode == "Edit Handles"
+        for i,(left,co,right) in enumerate(_STATE.preview_handles):
             _marker(context, co, "ENDPOINT", _COLOR_PREVIEW, 5.0)
-            _marker(context, left, "ANCHOR", _COLOR_SECONDARY, 5.0)
-            _marker(context, right, "ANCHOR", _COLOR_SECONDARY, 5.0)
+            if not two_handles or i==1:
+                _marker(context, left, "ANCHOR", _COLOR_SECONDARY, 5.0)
+            if not two_handles or i==0:
+                _marker(context, right, "ANCHOR", _COLOR_SECONDARY, 5.0)
         if _STATE.snap_world is not None:
             _marker(context, _STATE.snap_world, _STATE.snap_kind, _COLOR_SNAP, 8.0)
     elif selected and viewport_semantics.target_kind(selected) == "COMPONENT":
@@ -666,6 +672,11 @@ def _draw_selected_semantic_hud(context, obj):
         rows.append((prefix+value_text,color,
                      field.field_id if edit_active and field.editable else "",prefix))
     if edit_active:
+        from .component_handles import KINDS, CYMA, ROUND, NOSE
+        kind=obj.get("cpc_arch_component_id")
+        if kind in KINDS:
+            label="Curve Options" if kind in CYMA|ROUND|{NOSE,'SCOTIA_PROFILE'} else "Edit Handles"
+            rows.append((label+"  ›",_COLOR_HOVER,"component_handles",""))
         rows.append(("Drag • Click to type • Esc",_COLOR_MUTED,"",""))
         rows.append(("Shift Fine • Ctrl Snap",_COLOR_MUTED,"",""))
         if viewport_semantics.target_kind(obj) == "COMPONENT":
@@ -924,7 +935,9 @@ def _draw_2d():
     if not measure:
         _MEASURE_CALL_OUTS.pop(_view_key(context),None)
         _MEASURE_GUIDES.pop(_view_key(context),None)
-    if not enabled(context) and not measure:
+    from . import component_handles
+    stage=component_handles.active
+    if stage is None and not enabled(context) and not measure:
         _DIM_HIT_RECTS.pop(_view_key(context),None)
         _HUD_RECTS.pop(_view_key(context),None)
         return
@@ -938,6 +951,11 @@ def _draw_2d():
         if measure:
             _draw_measurements(context)
             return
+        if modal_here and stage is not None:
+            stage.draw(context)
+            return
+        if modal_here and _STATE.snap_world and _STATE.axis_refs:
+            component_handles.guides(context,_STATE.axis_refs,_STATE.snap_world)
         _draw_screen_markers(context, selected, modal_here)
         if modal_here and _STATE.mode != "DIMENSION_EDIT":
             mode = _STATE.mode.replace('_',' ').title() if _STATE.mode else "Place"

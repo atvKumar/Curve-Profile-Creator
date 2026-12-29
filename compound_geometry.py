@@ -144,10 +144,10 @@ def _distance(a: Point2, b: Point2) -> float:
 
 
 def _clamp_bias(bias: float) -> float:
-    # CPC's existing Cyma public range is 0.15..0.85.  Keeping the same range
-    # avoids near-zero lobes and gives the future Blender integration identical
-    # endpoint semantics.
-    return min(0.85, max(0.15, float(bias)))
+    # Snap numerical residue from Blender float properties at either limit.
+    b = float(bias)
+    return 0.0 if b <= 1e-5 else 1.0 if b >= 1-1e-5 else b
+
 
 
 # ---------------------------------------------------------------------------
@@ -267,6 +267,15 @@ def solve_biarc(
         raise BiarcError("Biarc endpoints must be distinct")
 
     b = _clamp_bias(bias)
+    if b in (0., 1.):
+        # The surviving lobe keeps its outer tangent. The other endpoint
+        # inherits the tangent of this arc. Never emit the absent lobe.
+        real = _arc_from_end_tangent(p0, p1, t1) if b == 0 else _arc_from_start_tangent(p0, t0, p1)
+        join, tangent = (p0, real.start_tangent) if b == 0 else (p1, real.end_tangent)
+        absent = CircularArc(join, join, join, 0., 0., 0., tangent, tangent)
+        first, second = (absent, real) if b == 0 else (real, absent)
+        return BiarcSolution(p0, p1, real.start_tangent, real.end_tangent,
+                             join, tangent, first, second, b, 0., 0., 0.)
     # d1 = beta * d0.  This mapping makes equal endpoint tangents place the
     # join at exactly ``bias`` along the endpoint chord.
     beta = (1.0 - b) / b
@@ -290,7 +299,7 @@ def solve_biarc(
             (-b_q - root_disc) / (2.0 * a_q),
         ))
 
-    positive = [value for value in roots if math.isfinite(value) and value > 1.0e-10]
+    positive = [value for value in roots if math.isfinite(value) and value > _EPS]
     if not positive:
         raise BiarcError("Biarc tangent configuration has no positive tangent-distance solution")
 
@@ -484,7 +493,7 @@ def cyma_bias_from_primary_depth(
     """Convert a first-lobe sagitta into CPC's constrained Cyma Bias.
 
     This bridges the solver to the user-facing ``D`` parameter.
-    The value is constrained to CPC's existing 0.15..0.85 Bias range.
+    The limits 0 and 1 each leave one circular lobe.
     """
     budget = cyma_depth_budget(width, height, orientation=orientation)
     if budget < _EPS:
@@ -549,6 +558,8 @@ def _cubic_circle_span(center: Point2, radius: float, start_angle: float, end_an
 
 def circular_arc_cubics(arc: CircularArc) -> Tuple[CubicSegment, ...]:
     """Convert one analytic circle arc into <=90 degree cubic spans."""
+    if not arc.sweep_angle:
+        return ()
     start = math.atan2(arc.p0[1] - arc.center[1], arc.p0[0] - arc.center[0])
     count = max(1, int(math.ceil(abs(arc.sweep_angle) / (math.pi / 2.0))))
     step = arc.sweep_angle / count

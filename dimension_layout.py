@@ -317,3 +317,31 @@ def place_angle(center,ray1,ray2,label_size,view,paths,*,scale=1.,reserved=(),pr
                         and _clear_label(box,paths,2*scale)):
                     return AngleGuide(arc,rays,box,radius)
     return None
+
+
+def assembly_rail(axis,box,size,view,obstacles,scale):
+    """Place a measurement line and its outward-facing label in screen space."""
+    k=1-axis
+    start=max(box[axis],view[axis])
+    end=min(box[axis+2],view[axis+2])
+    if start>end or box[k]>view[k+2] or box[k+2]<view[k]:
+        return None
+    half=size[axis]/2
+    mid=max(view[axis]+half,min((start+end)/2,view[axis+2]-half))
+    def point(along,across):
+        return (along,across) if axis==0 else (across,along)
+    for sign in (-1,1):
+        edge=k if sign<0 else k+2
+        pos=box[edge]+sign*18*scale
+        while view[k]+4*scale<=pos<=view[k+2]-4*scale:
+            center=point(mid,pos+sign*(6*scale+size[k]/2))
+            label=_label_box(center,size)
+            if not _box_fits(label,view,()):
+                break
+            rail=(*point(start-4*scale,pos-4*scale),*point(end+4*scale,pos+4*scale))
+            hits=[r for r in obstacles if _overlap(rail,r) or _overlap(label,r)]
+            if not hits:
+                return point(box[axis],pos),point(box[axis+2],pos),label
+            # Advance past each obstruction, keeping the label with its line.
+            pos=sign*(max(sign*r[edge] for r in hits)+10*scale)
+    return None

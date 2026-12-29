@@ -389,7 +389,7 @@ class Dimensions(unittest.TestCase):
         m=self.dimension_module()
         expected_ids={"LINE_PROFILE","CHAMFER_PROFILE","V_GROOVE_PROFILE","REBATE_PROFILE","NOSE_COVE_PROFILE",
                       "SCOTIA_PROFILE","OVOLO_PROFILE","CAVETTO_PROFILE","CYMA_RECTA_PROFILE","CYMA_REVERSA_PROFILE",
-                      "TORUS_PROFILE","QUIRK_BEAD","STEP_PROFILE"}
+                      "TORUS_PROFILE","QUIRK_BEAD","STEP_PROFILE","BEZIER_PROFILE"}
         self.assertEqual({entry[1] for entry in palette.VISIBLE_CATALOGUE},expected_ids)
         self.settings.maintain_connected_parts=False
         self.settings.measure_show_junctions=True;self.settings.measure_angle_mode='BOTH'

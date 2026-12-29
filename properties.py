@@ -656,6 +656,10 @@ def _update_arch_component_defaults(self, _context):
         self.arch_start_direction='NEG_X'
         self.arch_end_direction='NEG_X' if chamfer else 'POS_X'
         if chamfer: self.arch_equal_fillets=True
+    if component_id=="BEZIER_PROFILE":
+        for key,value in semantic_paths.normalize_bezier({},self.arch_width).items():
+            setattr(self,"arch_"+key,value)
+        return
     if component_id in semantic_paths.CORES:
         self.arch_arc_construction_mode='ARC_DEPTH'
         self.arch_arc_depth=primitive_geometry.default_arc_depth_for_primitive(semantic_paths.CORES[component_id],self.arch_width)
@@ -750,6 +754,11 @@ def _update_repeat_shortcut(self, context):
     operators.refresh_repeat_keymap(context)
 
 
+def _redraw_library(self, context):
+    from . import viewport_overlay
+    viewport_overlay.tag_redraw_all(context)
+
+
 class CPC_AddonPreferences(AddonPreferences):
     bl_idname = __package__
 
@@ -760,6 +769,7 @@ class CPC_AddonPreferences(AddonPreferences):
             ('BUILD', "Build", "Create and edit profiles"),
             ('LIBRARY', "Library", "Browse and save profiles"),
             ('SWEEP', "Sweep", "Apply a profile using Blender's native sweep"),
+            ('ASSEMBLY', "Assembly", "Arrange completed mouldings"),
         ),
         default='BUILD',
     )
@@ -791,14 +801,33 @@ class CPC_AddonPreferences(AddonPreferences):
         update=_update_library_preference,
     )
 
+    library_units: EnumProperty(
+        name="Library Units", default='VIEWPORT',
+        description="Display width and height in the preset browser without changing geometry or scene units",
+        items=(('VIEWPORT', "Follow Viewport", "Use CPC dimension settings for the current scene"),
+               ('MM', "Metric (mm)", "Millimetres"),
+               ('INCH', "Imperial (inches)", "Decimal inches"),
+               ('FRACTION', "Fractional Inches", "Whole and fractional inches"),
+               ('ARCH', "Feet and Inches", "Feet and fractional inches")),
+        update=_redraw_library,
+    )
+    library_denominator: IntProperty(
+        name="Fraction Denominator", default=16, min=1, max=256,
+        description="Round fractions to this denominator for display only",
+        update=_redraw_library,
+    )
+
     def draw(self, context):
         layout = self.layout
-        layout.prop(self, "user_profile_library_path", text="User Profile Library")
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        layout.prop(self, "user_profile_library_path", text="Library Folder")
+        layout.prop(self, "library_units")
+        if self.library_units in {'FRACTION','ARCH'}:
+            layout.prop(self, "library_denominator")
+        layout.separator()
         layout.prop(self,"auto_place")
         layout.prop(self,"repeat_shortcut")
-        note = layout.row()
-        note.enabled = False
-        note.label(text="Blank: default folder • shared across files")
 
 
 class CPC_PG_Settings(PropertyGroup):
@@ -811,6 +840,7 @@ class CPC_PG_Settings(PropertyGroup):
             ('BUILD', "Build", "Create and edit profiles"),
             ('LIBRARY', "Library", "Browse and save profiles"),
             ('SWEEP', "Sweep", "Apply a profile using Blender's native sweep"),
+            ('ASSEMBLY', "Assembly", "Arrange completed mouldings"),
         ),
         default='BUILD',
     )
@@ -822,6 +852,11 @@ class CPC_PG_Settings(PropertyGroup):
         update=_update_viewport_guides,
     )
 
+    assembly_dimensions: BoolProperty(
+        name="Overall Dimensions", default=True,
+        description="Show overall assembly width and height excluding guide boards",
+        update=_update_viewport_guides,
+    )
     measure_dimensions: BoolProperty(
         name="Dimensions", default=False, options={'SKIP_SAVE'},
         description="Show read-only measurements of the active curve",
@@ -921,12 +956,6 @@ class CPC_PG_Settings(PropertyGroup):
         default=False,
     )
 
-    show_user_profile_advanced: BoolProperty(
-        name="User Profile Library Location",
-        description="Show the User Profile library folder setting",
-        default=False,
-    )
-
     show_arch_component_parameters: BoolProperty(
         name="Manual Edit",
         description="Show the native manual parameters for the selected Constructed or Architectural component",
@@ -982,6 +1011,10 @@ class CPC_PG_Settings(PropertyGroup):
         update=_update_arch_component_defaults,
     )
 
+    arch_bezier_start_x: FloatProperty(name="Start X", default=0.01, unit="LENGTH", precision=5, soft_min=-1.0, soft_max=1.0)
+    arch_bezier_start_y: FloatProperty(name="Start Y", default=0.01, unit="LENGTH", precision=5, soft_min=-1.0, soft_max=1.0)
+    arch_bezier_end_x: FloatProperty(name="End X", default=-0.01, unit="LENGTH", precision=5, soft_min=-1.0, soft_max=1.0)
+    arch_bezier_end_y: FloatProperty(name="End Y", default=-0.01, unit="LENGTH", precision=5, soft_min=-1.0, soft_max=1.0)
     arch_scotia_mode: EnumProperty(name="Scotia Construction", items=scotia_geometry.MODE_ITEMS, default='OPTICAL')
     arch_scotia_p1_x: FloatProperty(name="P1 X", default=0.00321, unit='LENGTH', precision=5, soft_min=-1.0, soft_max=1.0)
     arch_scotia_p1_y: FloatProperty(name="P1 Y", default=0.00087, min=0.0, unit='LENGTH', precision=5, soft_max=1.0)
@@ -991,7 +1024,7 @@ class CPC_PG_Settings(PropertyGroup):
     arch_scotia_end_tension: FloatProperty(name="End Tension", default=0.75, min=0.05, max=2.0, precision=3)
     arch_width: FloatProperty(name="Width", default=0.030, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_height: FloatProperty(name="Height", default=0.030, min=0.0001, soft_max=1.0, unit='LENGTH')
-    arch_fullness: FloatProperty(name="Fullness", default=1.0, min=0.2, max=1.8, precision=2)
+    arch_fullness: FloatProperty(name="Fullness", default=1.0, min=0.05, max=12.0, precision=3)
     arch_arc_construction_mode: EnumProperty(
         name="Curve Construction",
         description="Use Fullness or true circular construction; Cyma uses a G1 biarc and Classical Scotia derives two tangent quarter-circle radii",
@@ -1003,7 +1036,7 @@ class CPC_PG_Settings(PropertyGroup):
         name="Arc Depth",
         description="Arc Depth control; for Cyma Circular this is the primary lobe sagitta",
         default=0.0062132034,
-        min=0.000001,
+        min=0.0,
         soft_max=1.0,
         unit='LENGTH',
     )
@@ -1013,9 +1046,9 @@ class CPC_PG_Settings(PropertyGroup):
         unit='LENGTH',
         get=_get_arch_arc_radius,
     )
-    arch_bias: FloatProperty(name="Cyma Bias", default=0.5, min=0.15, max=0.85, subtype='FACTOR')
-    arch_concave_fullness: FloatProperty(name="Concave Fullness", default=1.0, min=0.2, max=1.8, precision=2)
-    arch_convex_fullness: FloatProperty(name="Convex Fullness", default=1.0, min=0.2, max=1.8, precision=2)
+    arch_bias: FloatProperty(name="Cyma Bias", default=0.5, min=0.0, max=1.0, subtype='FACTOR')
+    arch_concave_fullness: FloatProperty(name="Concave Fullness", default=1.0, min=0.05, max=12.0, precision=3)
+    arch_convex_fullness: FloatProperty(name="Convex Fullness", default=1.0, min=0.05, max=12.0, precision=3)
     arch_fillet_a: FloatProperty(name="Fillet A", default=0.005, min=0.0001, soft_max=0.25, unit='LENGTH')
     arch_fillet_b: FloatProperty(name="Fillet B", default=0.005, min=0.0001, soft_max=0.25, unit='LENGTH')
     arch_equal_fillets: BoolProperty(name="Equal Fillets", default=False)
@@ -1040,7 +1073,7 @@ class CPC_PG_Settings(PropertyGroup):
         get=_get_arch_secondary_arc_radius,
     )
     arch_secondary_height: FloatProperty(name="Secondary Height", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH')
-    arch_secondary_fullness: FloatProperty(name="Secondary Fullness", default=1.0, min=0.2, max=1.8, precision=2)
+    arch_secondary_fullness: FloatProperty(name="Secondary Fullness", default=1.0, min=0.05, max=12.0, precision=3)
     arch_tread1: FloatProperty(name="Tread 1", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_rise1: FloatProperty(name="Rise 1", default=0.015, min=0.0001, soft_max=1.0, unit='LENGTH')
     arch_tread2: FloatProperty(name="Tread 2", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH')
@@ -1091,7 +1124,7 @@ class CPC_PG_Settings(PropertyGroup):
         name="Arc Depth",
         description="Arc Depth control; for Cyma Circular this is the primary lobe sagitta",
         default=0.0103553391,
-        min=0.000001,
+        min=0.0,
         soft_max=1.0,
         unit='LENGTH',
     )
@@ -1125,8 +1158,8 @@ class CPC_PG_Settings(PropertyGroup):
         name="Cyma Bias",
         description="Position of the G1 inflection join in the two-arc compass cyma",
         default=0.5,
-        min=0.15,
-        max=0.85,
+        min=0.0,
+        max=1.0,
         subtype='FACTOR',
     )
 
@@ -1134,27 +1167,27 @@ class CPC_PG_Settings(PropertyGroup):
         name="Fullness",
         description="Curve fullness inside the fixed endpoints; 1.00 is the canonical analytic arc, lower is flatter, higher is fuller",
         default=1.0,
-        min=0.2,
-        max=1.8,
-        precision=2,
+        min=0.05,
+        max=12.0,
+        precision=3,
     )
 
     cyma_concave_fullness: FloatProperty(
         name="Concave Fullness",
         description="Fullness of the concave half; 1.00 preserves the canonical compass arc",
         default=1.0,
-        min=0.2,
-        max=1.8,
-        precision=2,
+        min=0.05,
+        max=12.0,
+        precision=3,
     )
 
     cyma_convex_fullness: FloatProperty(
         name="Convex Fullness",
         description="Fullness of the convex half; 1.00 preserves the canonical compass arc",
         default=1.0,
-        min=0.2,
-        max=1.8,
-        precision=2,
+        min=0.05,
+        max=12.0,
+        precision=3,
     )
 
     rotation_snap_degrees: FloatProperty(
@@ -1165,6 +1198,12 @@ class CPC_PG_Settings(PropertyGroup):
         max=90.0,
     )
 
+    snap_axes: BoolProperty(name="Axes", default=True,
+        description="Align X and Y independently with construction endpoints")
+    snap_divisions: IntProperty(name="Divisions", default=1, min=1, max=100,
+        description="Subdivide each grid interval for placement and handle adjustments")
+    handle_stage: BoolProperty(name="Adjust after placement", default=True,
+        description="After clicking to place, drag component handles and confirm with Enter")
     snap_grid: BoolProperty(
         name="Grid",
         description="Snap placement to the fixed XY construction grid relative to the 3D cursor",
@@ -1240,6 +1279,8 @@ class CPC_PG_Settings(PropertyGroup):
         items=user_profiles.category_enum_items,
         update=user_profiles.on_category_filter_changed,
     )
+
+    library_kind: EnumProperty(items=(("ALL","All","All presets"),("PROFILE","Profiles","Single profiles"),("ASSEMBLY","Assemblies","Saved assemblies")),default="ALL",update=user_profiles.on_search_changed)
 
     user_profile_search: StringProperty(
         name="Search",
@@ -1360,6 +1401,8 @@ class CPC_PG_Settings(PropertyGroup):
         # Creation setting; Apply Path Settings explicitly updates a sweep.
     )
 
+    sweep_keep_edit: BoolProperty(name="Stay in Edit Mode",default=True,
+        description="Keep the source mesh active to select and sweep more edges")
     fill_caps: BoolProperty(
         name="Fill Caps",
         description="Control CPC sweep end caps; 2D paths also use None/Both fill consistently",
@@ -1430,7 +1473,7 @@ def register():
         name="Arc Depth",
         description="Live Arc Depth; for Cyma Circular this is the primary lobe sagitta",
         default=0.0103553391,
-        min=0.000001,
+        min=0.0,
         soft_max=1.0,
         unit='LENGTH',
         update=_update_component_geometry,
@@ -1445,8 +1488,8 @@ def register():
         name="Cyma Bias",
         description="Live position of the G1 join in this compass cyma",
         default=0.5,
-        min=0.15,
-        max=0.85,
+        min=0.0,
+        max=1.0,
         subtype='FACTOR',
         update=_update_component_geometry,
     )
@@ -1454,33 +1497,37 @@ def register():
         name="Fullness",
         description="Live curve fullness; 1.00 is the canonical analytic arc",
         default=1.0,
-        min=0.2,
-        max=1.8,
-        precision=2,
+        min=0.05,
+        max=12.0,
+        precision=3,
         update=_update_component_geometry,
     )
     bpy.types.Object.cpc_param_concave_fullness = FloatProperty(
         name="Concave Fullness",
         description="Live fullness of the concave half of a cyma",
         default=1.0,
-        min=0.2,
-        max=1.8,
-        precision=2,
+        min=0.05,
+        max=12.0,
+        precision=3,
         update=_update_component_geometry,
     )
     bpy.types.Object.cpc_param_convex_fullness = FloatProperty(
         name="Convex Fullness",
         description="Live fullness of the convex half of a cyma",
         default=1.0,
-        min=0.2,
-        max=1.8,
-        precision=2,
+        min=0.05,
+        max=12.0,
+        precision=3,
         update=_update_component_geometry,
     )
 
     # Packed public parameter surface for built-in Architectural Components.
     # Only the controller object in an instance owns meaningful values; selecting
     # any child resolves back to that controller in the UI.
+    bpy.types.Object.cpc_arch_bezier_start_x = FloatProperty(name="Start X", default=0.01, unit="LENGTH", precision=5, soft_min=-1.0, soft_max=1.0, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_bezier_start_y = FloatProperty(name="Start Y", default=0.01, unit="LENGTH", precision=5, soft_min=-1.0, soft_max=1.0, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_bezier_end_x = FloatProperty(name="End X", default=-0.01, unit="LENGTH", precision=5, soft_min=-1.0, soft_max=1.0, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_bezier_end_y = FloatProperty(name="End Y", default=-0.01, unit="LENGTH", precision=5, soft_min=-1.0, soft_max=1.0, update=_update_arch_component)
     bpy.types.Object.cpc_arch_scotia_mode = EnumProperty(name="Scotia Construction", items=scotia_geometry.MODE_ITEMS, default='CLASSICAL', update=_update_arch_component)
     bpy.types.Object.cpc_arch_scotia_p1_x = FloatProperty(name="P1 X", default=0.00321, unit='LENGTH', precision=5, soft_min=-1.0, soft_max=1.0, update=_update_arch_component)
     bpy.types.Object.cpc_arch_scotia_p1_y = FloatProperty(name="P1 Y", default=0.00087, min=0.0, unit='LENGTH', precision=5, soft_max=1.0, update=_update_arch_component)
@@ -1490,7 +1537,7 @@ def register():
     bpy.types.Object.cpc_arch_scotia_end_tension = FloatProperty(name="End Tension", default=0.75, min=0.05, max=2.0, precision=3, update=_update_arch_component)
     bpy.types.Object.cpc_arch_width = FloatProperty(name="Width", default=0.030, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_height = FloatProperty(name="Height", default=0.030, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
-    bpy.types.Object.cpc_arch_fullness = FloatProperty(name="Fullness", default=1.0, min=0.2, max=1.8, precision=2, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_fullness = FloatProperty(name="Fullness", default=1.0, min=0.05, max=12.0, precision=3, update=_update_arch_component)
     bpy.types.Object.cpc_arch_arc_construction_mode = EnumProperty(
         name="Curve Construction",
         description="Packed Fullness or true circular construction; Cyma uses a G1 biarc and Classical Scotia uses two derived quarter-circle radii",
@@ -1502,7 +1549,7 @@ def register():
         name="Arc Depth",
         description="Packed sagitta/depth of the primary circular segment",
         default=0.0062132034,
-        min=0.000001,
+        min=0.0,
         soft_max=1.0,
         unit='LENGTH',
         update=_update_arch_component,
@@ -1513,9 +1560,9 @@ def register():
         unit='LENGTH',
         get=_get_object_arch_arc_radius,
     )
-    bpy.types.Object.cpc_arch_bias = FloatProperty(name="Cyma Bias", default=0.5, min=0.15, max=0.85, subtype='FACTOR', update=_update_arch_component)
-    bpy.types.Object.cpc_arch_concave_fullness = FloatProperty(name="Concave Fullness", default=1.0, min=0.2, max=1.8, precision=2, update=_update_arch_component)
-    bpy.types.Object.cpc_arch_convex_fullness = FloatProperty(name="Convex Fullness", default=1.0, min=0.2, max=1.8, precision=2, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_bias = FloatProperty(name="Cyma Bias", default=0.5, min=0.0, max=1.0, subtype='FACTOR', update=_update_arch_component)
+    bpy.types.Object.cpc_arch_concave_fullness = FloatProperty(name="Concave Fullness", default=1.0, min=0.05, max=12.0, precision=3, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_convex_fullness = FloatProperty(name="Convex Fullness", default=1.0, min=0.05, max=12.0, precision=3, update=_update_arch_component)
     bpy.types.Object.cpc_arch_fillet_a = FloatProperty(name="Fillet A", default=0.005, min=0.0001, soft_max=0.25, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_fillet_b = FloatProperty(name="Fillet B", default=0.005, min=0.0001, soft_max=0.25, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_equal_fillets = BoolProperty(name="Equal Fillets", default=True, update=_update_arch_component)
@@ -1541,7 +1588,7 @@ def register():
         get=_get_object_arch_secondary_arc_radius,
     )
     bpy.types.Object.cpc_arch_secondary_height = FloatProperty(name="Secondary Height", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
-    bpy.types.Object.cpc_arch_secondary_fullness = FloatProperty(name="Secondary Fullness", default=1.0, min=0.2, max=1.8, precision=2, update=_update_arch_component)
+    bpy.types.Object.cpc_arch_secondary_fullness = FloatProperty(name="Secondary Fullness", default=1.0, min=0.05, max=12.0, precision=3, update=_update_arch_component)
     bpy.types.Object.cpc_arch_tread1 = FloatProperty(name="Tread 1", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_rise1 = FloatProperty(name="Rise 1", default=0.015, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
     bpy.types.Object.cpc_arch_tread2 = FloatProperty(name="Tread 2", default=0.020, min=0.0001, soft_max=1.0, unit='LENGTH', update=_update_arch_component)
@@ -1631,6 +1678,10 @@ def unregister():
         "cpc_arch_fullness",
         "cpc_arch_height",
         "cpc_arch_width",
+        "cpc_arch_bezier_start_x",
+        "cpc_arch_bezier_start_y",
+        "cpc_arch_bezier_end_x",
+        "cpc_arch_bezier_end_y",
         "cpc_arch_scotia_mode",
         "cpc_arch_scotia_p1_x",
         "cpc_arch_scotia_p1_y",

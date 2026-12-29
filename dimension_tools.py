@@ -261,6 +261,23 @@ def format_context(context,value):
     return format_value(metres,mode,settings.measure_denominator,settings.measure_fraction_mode=='BEST')
 
 
+def library_size(context, dims):
+    """Format cached bounds in the same physical frame used when loading."""
+    addon = context.preferences.addons.get(__package__)
+    prefs = getattr(addon, "preferences", None)
+    mode = getattr(prefs, "library_units", "VIEWPORT")
+    units = context.scene.unit_settings
+    scale = units.scale_length if units.system != 'NONE' else 1.
+    # Assemblies store a physical scale. Ordinary profiles load in scene units.
+    source_scale = dims.get("unit") or scale
+    def display(value):
+        metres = value * source_scale
+        if mode == 'VIEWPORT':
+            return format_context(context, metres / scale)
+        return format_value(metres, mode, prefs.library_denominator)
+    return display(dims["width"]), display(dims["height"])
+
+
 def selected_targets(context):
     if context.mode!='OBJECT':return []
     return sorted((obj for obj in context.selected_objects

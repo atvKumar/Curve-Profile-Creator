@@ -180,7 +180,7 @@ def _positive(value, fallback=0.001):
         return fallback
 
 
-def _factor(value, low=0.2, high=1.8, fallback=1.0):
+def _factor(value, low=.05, high=12., fallback=1.0):
     try:
         return min(high, max(low, float(value)))
     except Exception:
@@ -217,7 +217,7 @@ def normalize_parameters(component_id: str, values=None) -> Dict[str, float | bo
     p["concave_fullness"] = _factor(p.get("concave_fullness"))
     p["convex_fullness"] = _factor(p.get("convex_fullness"))
     try:
-        p["bias"] = min(0.85, max(0.15, float(p.get("bias", 0.5))))
+        p["bias"] = compound_geometry._clamp_bias(p.get("bias", 0.5))
     except Exception:
         p["bias"] = 0.5
 
@@ -226,6 +226,11 @@ def normalize_parameters(component_id: str, values=None) -> Dict[str, float | bo
         cyma_orientation = "RECTA"
     elif component_id in {'CYMA_REVERSA_FILLETS','CYMA_REVERSA_PROFILE'}:
         cyma_orientation = "REVERSA"
+    if cyma_orientation and has_arc_depth:
+        try:
+            p["arc_depth"] = abs(float(values["arc_depth"]))
+        except (ValueError, TypeError):
+            pass
     if cyma_orientation and p["arc_construction_mode"] == "ARC_DEPTH":
         if not has_arc_depth:
             p["arc_depth"] = compound_geometry.cyma_primary_depth(
@@ -262,6 +267,11 @@ def normalize_parameters(component_id: str, values=None) -> Dict[str, float | bo
         if component_id=="TORUS_PROFILE" and not has_arc_depth: p["arc_depth"]=p["width"]*.5
     else:
         for key in semantic_paths.KEYS+("path_kind",): p.pop(key,None)
+    if component_id=="BEZIER_PROFILE":
+        p.update(semantic_paths.normalize_bezier(values,p["width"]))
+        p["start_enabled"]=p["end_enabled"]=False
+    else:
+        for key in semantic_paths.BEZIER_KEYS: p.pop(key,None)
     if component_id in DIRECTIONAL_COMPONENTS:
         # Missing fields in pre-G4 recipes mean tangent continuation, not
         # the new creation defaults. Never silently reinterpret legacy curves.
@@ -303,10 +313,14 @@ def scale_length_parameters(component_id: str, values, factor: float) -> Dict[st
     scaled = dict(source)
     for key in LENGTH_PARAMETER_KEYS:
         scaled[key] = max(float(source[key]) * factor, 1.0e-6)
+    if component_id.startswith("CYMA_"):
+        scaled["arc_depth"] = source["arc_depth"] * factor
     if component_id in {"CLASSICAL_SCOTIA","SCOTIA_PROFILE"}:
         for key in scotia_geometry.COORD_KEYS:
             scaled[key] = float(source[key]) * factor
     if component_id in semantic_paths.IDS: semantic_paths.scale_options(scaled,factor)
+    if component_id=="BEZIER_PROFILE":
+        for key in semantic_paths.BEZIER_KEYS: scaled[key]=float(source[key])*factor
     return normalize_parameters(component_id, scaled)
 
 

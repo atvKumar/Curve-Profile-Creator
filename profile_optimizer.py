@@ -93,6 +93,8 @@ def _match_components(source, chains, tolerance):
 def source_geometry(source,tolerance):
     if not source or source.type!='CURVE' or not source.get("cpc_profile") or source.get("cpc_optimized"):
         raise ValueError("Select an original CPC profile")
+    if source.get("cpc_assembly_json"):
+        raise ValueError("Optimize individual profiles before assembly")
     if not source.data.splines or any(s.type!='BEZIER' for s in source.data.splines):
         raise ValueError("G6 requires a committed Bézier source (Preserve Bézier)")
     inverse=profile_transforms.build_profile_placement_matrix(

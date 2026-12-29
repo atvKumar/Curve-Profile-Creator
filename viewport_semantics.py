@@ -402,7 +402,7 @@ def apply_uniform_resize_state(obj, state, factor, context=None, *, preserve_anc
 
     width = max(float(state["width"]) * factor, 1.0e-6)
     height = max(float(state["height"]) * factor, 1.0e-6)
-    arc_depth = max(float(state["arc_depth"]) * factor, 1.0e-6)
+    arc_depth = max(float(state["arc_depth"]) * factor, 0.0)
 
     target["_cpc_param_initializing"] = True
     try:
@@ -515,7 +515,9 @@ def capture_edit_state(obj, field_id):
         if not scope:
             raise ValueError("Component Size has no editable objects")
         for item in scope:
-            if any(abs(abs(value) - 1.0) > 1.0e-6 for value in _raw_scale(item)):
+            # Repeated float32 rotation edits can leave signed unit scales
+            # a few ppm off. Successful size edits already remove that drift.
+            if any(abs(abs(value) - 1.0) > 2.0e-5 for value in _raw_scale(item)):
                 raise ValueError("Component Size requires neutral Object Scale")
         resize_state = capture_uniform_resize_state(obj)
         if not resize_state:
