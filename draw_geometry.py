@@ -37,6 +37,39 @@ def line_span(start, end):
                          (b[0]-dx/3,b[1]-dy/3), b),)
 
 
+def bezier_span(start, end, *, start_handle=None, end_handle=None):
+    """Construct one cubic using the outgoing vectors of dragged anchors.
+
+    A plain click has no constrained tangent; its side points down the chord.
+    A dragged endpoint mirrors its outgoing vector to obtain the incoming side.
+    """
+    line = line_span(start, end)[0]
+    a, b = line.p0, line.p1
+    h0, h1 = line.h0, line.h1
+    if start_handle is not None:
+        dx, dy = _xy(start_handle)
+        h0 = (a[0]+dx, a[1]+dy)
+    if end_handle is not None:
+        dx, dy = _xy(end_handle)
+        h1 = (b[0]-dx, b[1]-dy)
+    return (CubicSegment(a,h0,h1,b),)
+
+
+def split_cubic(controls, t):
+    """Exact de Casteljau split in any dimension, without resampling."""
+    if len(controls) != 4 or not math.isfinite(t) or not 0 < t < 1:
+        raise ValueError("Choose a point inside the Bézier span")
+    p = tuple(tuple(float(v) for v in point) for point in controls)
+    if not p[0] or any(len(point)!=len(p[0]) or not all(math.isfinite(v) for v in point) for point in p):
+        raise ValueError("Invalid cubic controls")
+    def mix(a,b):
+        return tuple((1-t)*x+t*y for x,y in zip(a,b))
+    a,b,c = (mix(p[i],p[i+1]) for i in range(3))
+    d,e = mix(a,b),mix(b,c)
+    f = mix(d,e)
+    return (p[0],a,d,f),(f,e,c,p[3])
+
+
 def tangent_arc_span(start, tangent, end):
     """Unique tangent circular arc, sampled as <=90 degree cubic spans."""
     a, b = _xy(start), _xy(end)
@@ -92,7 +125,7 @@ def sample(spans, steps=20):
     return chain
 
 
-def bezier_spec(spans):
+def bezier_spec(spans, *, aligned_indices=()):
     """Return native point data in a frame whose origin is the first point."""
     spans = tuple(spans)
     if not spans:
@@ -108,12 +141,19 @@ def bezier_spec(spans):
         return [p[0]-origin[0],p[1]-origin[1],0.0]
 
     points = []
+    aligned_indices = set(aligned_indices)
     for i in range(len(spans)+1):
         co = spans[0].p0 if i == 0 else spans[i-1].p1
         left = spans[i-1].h1 if i else (2*co[0]-spans[0].h0[0],2*co[1]-spans[0].h0[1])
         right = spans[i].h0 if i < len(spans) else (2*co[0]-spans[-1].h1[0],2*co[1]-spans[-1].h1[1])
+        handle_type = "FREE"
+        if i in aligned_indices:
+            l,r = _sub(left,co),_sub(right,co)
+            magnitude = math.hypot(*l)*math.hypot(*r)
+            if magnitude > _EPS**2 and l[0]*r[0]+l[1]*r[1]<0 and abs(l[0]*r[1]-l[1]*r[0])<=magnitude*1e-7:
+                handle_type = "ALIGNED"
         points.append({"co":xyz(co),"handle_left":xyz(left),"handle_right":xyz(right),
-                       "handle_left_type":"FREE","handle_right_type":"FREE",
+                       "handle_left_type":handle_type,"handle_right_type":handle_type,
                        "radius":1.0,"tilt":0.0,"weight_softbody":0.0})
     return {"version":1,"spline_type":"BEZIER","cyclic":False,
             "resolution_u":24,"curve_resolution_u":24,"render_resolution_u":24,

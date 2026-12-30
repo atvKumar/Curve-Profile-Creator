@@ -60,7 +60,7 @@ FILLET_PAIR_COMPONENTS = frozenset({
     'OVOLO_FILLETS', 'CAVETTO_FILLETS', 'CYMA_RECTA_FILLETS', 'CYMA_REVERSA_FILLETS',
 }) | semantic_paths.EXTENSION_IDS
 # Cycle in angular order so each press turns the extension by a quarter turn,
-# followed by the geometry-derived tangent mode. Custom stays a panel option.
+# followed by the geometry-derived tangent mode. Custom angles are edited through the F/J semantic fields.
 DIRECTION_CYCLE = ("NEG_X", "POS_Y", "POS_X", "NEG_Y", "TANGENT")
 DIRECTION_LABELS = {"NEG_X": "-X", "POS_X": "+X", "POS_Y": "+Y",
                     "NEG_Y": "-Y", "TANGENT": "Tangent", "CUSTOM": "Custom"}
@@ -74,22 +74,58 @@ def cycle_extension_direction(current, reverse=False):
     return DIRECTION_CYCLE[(index + (-1 if reverse else 1)) % len(DIRECTION_CYCLE)]
 
 
+def extension_angle(component_id, values, side):
+    """Effective outward angle in the canonical recipe frame, in radians."""
+    if side not in {"start", "end"} or component_id not in DIRECTIONAL_COMPONENTS:
+        raise ValueError("Choose an end of a directional component")
+    params = normalize_parameters(component_id, values)
+    direction = params[side + "_direction"]
+    if direction == "CUSTOM":
+        return params[side + "_angle"]
+    if direction != "TANGENT":
+        return {"NEG_X": math.pi, "POS_X": 0., "POS_Y": math.pi/2, "NEG_Y": -math.pi/2}[direction]
+    # Resolve the actual core tangent, including when an optional end is off.
+    if component_id in semantic_paths.EXTENSION_IDS:
+        params[side + "_enabled"] = True
+    parts = layout_recipe(component_id, params)
+    item = parts[0] if side == "start" else parts[-1]
+    tangent = item.geometry.start_tangent if side == "start" else item.geometry.end_tangent
+    tangent = _rotate(tangent, item.rotation)
+    return math.atan2(-tangent[1], -tangent[0]) if side == "start" else math.atan2(tangent[1], tangent[0])
+
+
+def edit_extension_angle(component_id, values, side, angle):
+    """Edit one outward direction without altering unrelated dimensions."""
+    if side not in {"start", "end"} or component_id not in DIRECTIONAL_COMPONENTS:
+        raise ValueError("Choose an end of a directional component")
+    angle = float(angle)
+    if not math.isfinite(angle):
+        raise ValueError("Enter a finite angle")
+    params = dict(values)
+    params[side + "_direction"] = "CUSTOM"
+    params[side + "_angle"] = angle
+    if component_id in semantic_paths.EXTENSION_IDS:
+        params[side + "_enabled"] = True
+    return params
+
+
 def extension_shortcut_lines(params, component_id):
     if component_id not in DIRECTIONAL_COMPONENTS:
         return []
     start = DIRECTION_LABELS.get(params.get("start_direction"), "Tangent")
     end = DIRECTION_LABELS.get(params.get("end_direction"), "Tangent")
-    lengths = ("F Both / J End (unlink)" if params.get("equal_fillets", True)
-               else "F Start / J End")
+    lengths = ("F Both • J End (unlink)" if params.get("equal_fillets", True)
+               else "F Start • J End")
     if component_id in FILLET_PAIR_COMPONENTS:
         lengths += " • Q Equal " + ("On" if params.get("equal_fillets", True) else "Off")
     else:
         lengths = "F Fascia • J End Fillet"
     if component_id in semantic_paths.EXTENSION_IDS:
-        lengths += " • U/I toggle ends"
+        lengths += " • U/I Ends"
         start += " on" if params.get("start_enabled") else " off"
         end += " on" if params.get("end_enabled") else " off"
-    return [lengths, f"G Start {start} • B End {end} • Shift reverse"]
+    return [lengths, f"G Start {start} • B End {end}",
+            "F/J: Length → Angle"]
 
 
 ARCHITECTURAL_LABELS = {item[0]: item[1] for item in ARCHITECTURAL_COMPONENT_ITEMS}
@@ -144,7 +180,7 @@ def _positive(value, fallback=0.001):
         return fallback
 
 
-def _factor(value, low=0.2, high=1.8, fallback=1.0):
+def _factor(value, low=.05, high=12., fallback=1.0):
     try:
         return min(high, max(low, float(value)))
     except Exception:
@@ -181,7 +217,7 @@ def normalize_parameters(component_id: str, values=None) -> Dict[str, float | bo
     p["concave_fullness"] = _factor(p.get("concave_fullness"))
     p["convex_fullness"] = _factor(p.get("convex_fullness"))
     try:
-        p["bias"] = min(0.85, max(0.15, float(p.get("bias", 0.5))))
+        p["bias"] = compound_geometry._clamp_bias(p.get("bias", 0.5))
     except Exception:
         p["bias"] = 0.5
 
@@ -190,6 +226,11 @@ def normalize_parameters(component_id: str, values=None) -> Dict[str, float | bo
         cyma_orientation = "RECTA"
     elif component_id in {'CYMA_REVERSA_FILLETS','CYMA_REVERSA_PROFILE'}:
         cyma_orientation = "REVERSA"
+    if cyma_orientation and has_arc_depth:
+        try:
+            p["arc_depth"] = abs(float(values["arc_depth"]))
+        except (ValueError, TypeError):
+            pass
     if cyma_orientation and p["arc_construction_mode"] == "ARC_DEPTH":
         if not has_arc_depth:
             p["arc_depth"] = compound_geometry.cyma_primary_depth(
@@ -226,6 +267,11 @@ def normalize_parameters(component_id: str, values=None) -> Dict[str, float | bo
         if component_id=="TORUS_PROFILE" and not has_arc_depth: p["arc_depth"]=p["width"]*.5
     else:
         for key in semantic_paths.KEYS+("path_kind",): p.pop(key,None)
+    if component_id=="BEZIER_PROFILE":
+        p.update(semantic_paths.normalize_bezier(values,p["width"]))
+        p["start_enabled"]=p["end_enabled"]=False
+    else:
+        for key in semantic_paths.BEZIER_KEYS: p.pop(key,None)
     if component_id in DIRECTIONAL_COMPONENTS:
         # Missing fields in pre-G4 recipes mean tangent continuation, not
         # the new creation defaults. Never silently reinterpret legacy curves.
@@ -267,10 +313,14 @@ def scale_length_parameters(component_id: str, values, factor: float) -> Dict[st
     scaled = dict(source)
     for key in LENGTH_PARAMETER_KEYS:
         scaled[key] = max(float(source[key]) * factor, 1.0e-6)
+    if component_id.startswith("CYMA_"):
+        scaled["arc_depth"] = source["arc_depth"] * factor
     if component_id in {"CLASSICAL_SCOTIA","SCOTIA_PROFILE"}:
         for key in scotia_geometry.COORD_KEYS:
             scaled[key] = float(source[key]) * factor
     if component_id in semantic_paths.IDS: semantic_paths.scale_options(scaled,factor)
+    if component_id=="BEZIER_PROFILE":
+        for key in semantic_paths.BEZIER_KEYS: scaled[key]=float(source[key])*factor
     return normalize_parameters(component_id, scaled)
 
 

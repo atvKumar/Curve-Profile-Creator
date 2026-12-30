@@ -16,9 +16,20 @@ WRAPPED_ITEMS=(("LINE_PROFILE","Line","Straight fascia with optional end extensi
                ("SCOTIA_PROFILE","Scotia","Classical or optical Scotia with optional end fillets"))
 ITEMS=tuple((k,v.replace("_"," ").title(),"Optional independent end extensions") for k,v in CORES.items())+WRAPPED_ITEMS+(
     ("QUIRK_BEAD","Quirk Bead","Convex bead with optional recessed quirks"),
-    ("STEP_PROFILE","Step","Variable step count with independent treads and rises and nosing"),)
+    ("STEP_PROFILE","Step","Variable step count with independent treads and rises and nosing"),
+    ("BEZIER_PROFILE","Bézier Profile","Single cubic curve with independent XY endpoint handles"),)
 IDS=frozenset(k for k,_,_ in ITEMS)
-EXTENSION_IDS=IDS
+EXTENSION_IDS=IDS-{"BEZIER_PROFILE"}
+BEZIER_KEYS=("bezier_start_x","bezier_start_y","bezier_end_x","bezier_end_y")
+
+def normalize_bezier(values,width):
+    third=width/3.0
+    out={}
+    for key,default in zip(BEZIER_KEYS,(third,third,-third,-third)):
+        try: value=float(values.get(key,default))
+        except (TypeError,ValueError,OverflowError): value=default
+        out[key]=value if math.isfinite(value) else default
+    return out
 NOSES=(("NONE","None","Plain step"),("SQUARE","Square","Square projecting nose"),
        ("ROUND","Half Round","Half-elliptic nose"),("OVOLO","Ovolo","Quarter-elliptic nose"))
 QUIRKS=(("BOTH","Double","Both quirks"),("START","Start","Start quirk"),
@@ -105,7 +116,13 @@ def direction(mode,angle,t):
 def generate(kind,values):
     from . import primitive_geometry as g
     p=dict(values);p.update(normalize(p));out=[]
-    if kind in CORES:
+    if kind == "BEZIER_PROFILE":
+        w=positive(p.get("width",.03),.03)
+        p.update(normalize_bezier(p,w))
+        p["start_enabled"]=p["end_enabled"]=False
+        out.append(g.CubicSegment((0.,0.),(p["bezier_start_x"],p["bezier_start_y"]),
+                                  (w+p["bezier_end_x"],p["bezier_end_y"]),(w,0.)))
+    elif kind in CORES:
         core=g.generate(CORES[kind],width=p["width"],height=p["height"],
                         shape_mode=p.get("shape_mode","ELLIPSE"),bias=p["bias"],
                         fullness=p["fullness"],concave_fullness=p["concave_fullness"],
@@ -196,6 +213,14 @@ def generate(kind,values):
         pinned.append(s)
     # Derived join hints describe the actual path endpoints.
     p["path_kind"]=kind
-    return g._geometry("SEMANTIC_PATH",dict((key,label) for key,label,_ in ITEMS)[kind],pinned,
+    result=g._geometry("SEMANTIC_PATH",dict((key,label) for key,label,_ in ITEMS)[kind],pinned,
                        start_join="HARD",end_join="HARD",parameters=p,construction="SEMANTIC_PATH_V1",
                        straight=kind=="LINE_PROFILE" and len(pinned)==1)
+    if kind=="BEZIER_PROFILE":
+        from dataclasses import replace
+        span=pinned[0]
+        candidates=lambda a,seq: next((g._normalise(g._sub(q,a)) for q in seq if math.dist(q,a)>1e-12),(1.,0.))
+        start=candidates(span.p0,(span.h0,span.h1,span.p1))
+        end=tuple(-x for x in candidates(span.p1,(span.h1,span.h0,span.p0)))
+        result=replace(result,start_tangent=start,end_tangent=end)
+    return result

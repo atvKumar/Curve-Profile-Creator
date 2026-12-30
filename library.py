@@ -60,12 +60,18 @@ def curve_endpoint_interior_dir_local(obj, endpoint_index):
             bp = spline.bezier_points[0]
             vec = bp.handle_right - bp.co
             if vec.length < 1e-8:
-                vec = spline.bezier_points[1].co - bp.co
+                if obj.get("cpc_arch_component_id")=="BEZIER_PROFILE":
+                    vec = spline.bezier_points[1].handle_left - bp.co
+                if vec.length < 1e-8:
+                    vec = spline.bezier_points[1].co - bp.co
         else:
             bp = spline.bezier_points[-1]
             vec = bp.handle_left - bp.co
             if vec.length < 1e-8:
-                vec = spline.bezier_points[-2].co - bp.co
+                if obj.get("cpc_arch_component_id")=="BEZIER_PROFILE":
+                    vec = spline.bezier_points[-2].handle_right - bp.co
+                if vec.length < 1e-8:
+                    vec = spline.bezier_points[-2].co - bp.co
         return vec.normalized() if vec.length else Vector((1.0, 0.0, 0.0))
     if len(spline.points) >= 2:
         if endpoint_index == 0:

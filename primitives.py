@@ -64,6 +64,9 @@ def _spec_points(geometry):
     return points
 
 
+BEZIER_PROFILE_RESOLUTION = 32
+
+
 def _curve_from_geometry(geometry):
     curve = bpy.data.curves.new(name=f"CPC_{geometry.primitive_id}_Curve", type='CURVE')
     curve.dimensions = '2D'
@@ -71,6 +74,8 @@ def _curve_from_geometry(geometry):
     curve.render_resolution_u = 24
 
     spline = curve.splines.new('BEZIER')
+    if geometry.parameters.get("path_kind") == "BEZIER_PROFILE":
+        curve.resolution_u = curve.render_resolution_u = spline.resolution_u = BEZIER_PROFILE_RESOLUTION
     specs = _spec_points(geometry)
     spline.bezier_points.add(len(specs) - 1)
 
@@ -301,6 +306,7 @@ def _propagate_from_endpoint(
     tolerance=0.0005,
     include_external=True,
     internal_instance_id="",
+    propagate_endpoint=True,
 ):
     """Propagate a semantic edit through endpoint junctions and hosted branches.
 
@@ -315,7 +321,7 @@ def _propagate_from_endpoint(
     tolerance = max(float(tolerance), 1.0e-6)
     root_id = ensure_component_id(root_obj)
     visited = {root_id}
-    endpoint_stack = [(root_obj, 1 if int(moving_endpoint) else 0)]
+    endpoint_stack = [(root_obj, 1 if int(moving_endpoint) else 0)] if propagate_endpoint else []
     host_stack = [root_obj]
     hosts_processed = set()
 

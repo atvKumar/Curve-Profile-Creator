@@ -150,7 +150,7 @@ def _clamp_fullness(fullness: float) -> float:
     # 1.0 is the canonical circle/ellipse conic weight.  Values below pull the
     # curve evenly toward its chord; values above pull it toward the
     # intersection of its endpoint tangents.
-    return min(1.8, max(0.2, float(fullness)))
+    return min(12., max(.05, float(fullness)))
 
 
 def conic_cubic(p0: Point2, tangent_intersection: Point2, p2: Point2, fullness: float) -> CubicSegment:
@@ -200,6 +200,33 @@ def conic_cubic(p0: Point2, tangent_intersection: Point2, p2: Point2, fullness: 
     h0 = _add(p0, _mul(t0, a))
     h1 = _sub(p2, _mul(t1, b))
     return CubicSegment(p0, h0, h1, p2)
+
+def conic_spans(p0, corner, p2, fullness):
+    """Split high weights before a cubic control can cross its corner."""
+    if p0 == p2:
+        return []
+    f = _clamp_fullness(fullness)
+    if f <= 1.8:
+        return [conic_cubic(p0, corner, p2, f)]
+    w = f / math.sqrt(2.)
+    def mix(a, b, t=.5):
+        return _add(_mul(a, 1.-t), _mul(b, t))
+    a, b = (mix(pt, corner, w/(1.+w)) for pt in (p0, p2))
+    mid = mix(a, b)
+    # Normalized half-conic weight is sqrt((1+w)/2).
+    half = math.sqrt(1.+w)
+    left = conic_cubic(p0, a, mid, half)
+    right = conic_cubic(mid, b, p2, half)
+    if f >= 3.:
+        return [left, right]
+    # Fade from the legacy cubic's exact subdivision to avoid a jump.
+    old = conic_cubic(p0, corner, p2, f)
+    u, v, z = mix(p0, old.h0), mix(old.h0, old.h1), mix(old.h1, p2)
+    t = (f-1.8)/1.2
+    t = t*t*(3.-2.*t)
+    return [CubicSegment(p0, mix(u,left.h0,t), mix(mix(u,v),left.h1,t), mid),
+            CubicSegment(mid, mix(mix(v,z),right.h0,t), mix(z,right.h1,t), p2)]
+
 
 
 DEFAULT_ARC_DEPTH_RATIO = (math.sqrt(2.0) - 1.0) * 0.5
@@ -337,11 +364,11 @@ def make_ovolo(
     width, height = _effective_quarter_dimensions(raw_width, raw_height, shape_mode)
     # P1 is the intersection of the horizontal start tangent and vertical end
     # tangent.  Fullness changes the rational conic weight evenly.
-    segment = conic_cubic((0.0, 0.0), (width, 0.0), (width, height), fullness)
+    segment = conic_spans((0.0, 0.0), (width, 0.0), (width, height), fullness)
     return _geometry(
         "OVOLO",
         "Ovolo / Convex Quarter Round",
-        [segment],
+        segment,
         start_join="HARD",
         end_join="SMOOTH",
         parameters={
@@ -392,11 +419,11 @@ def make_cavetto(
 
     width, height = _effective_quarter_dimensions(raw_width, raw_height, shape_mode)
     # Opposite tangent intersection produces the concave quarter-conic.
-    segment = conic_cubic((0.0, 0.0), (0.0, height), (width, height), fullness)
+    segment = conic_spans((0.0, 0.0), (0.0, height), (width, height), fullness)
     return _geometry(
         "CAVETTO",
         "Cavetto / Concave Cove",
-        [segment],
+        segment,
         start_join="SMOOTH",
         end_join="HARD",
         parameters={
@@ -463,8 +490,8 @@ def make_torus(
     rx = width * 0.5
     crown = (rx, height)
     segments = [
-        conic_cubic((0.0, 0.0), (0.0, height), crown, fullness),
-        conic_cubic(crown, (width, height), (width, 0.0), fullness),
+        *conic_spans((0.0, 0.0), (0.0, height), crown, fullness),
+        *conic_spans(crown, (width, height), (width, 0.0), fullness),
     ]
     return _geometry(
         "TORUS",
@@ -515,20 +542,20 @@ def make_classical_scotia(
     else:
         r1 = solution.upper_radius
         # Top quarter: +X tangent -> +Y tangent.
-        upper = conic_cubic(
+        upper = conic_spans(
             solution.p0,
             (r1, 0.0),
             solution.join,
             upper_fullness,
         )
         # Lower quarter: +Y tangent -> -X tangent.
-        lower = conic_cubic(
+        lower = conic_spans(
             solution.join,
             (r1, solution.height),
             solution.p1,
             lower_fullness,
         )
-        segments = (upper, lower)
+        segments = upper + lower
         construction = "CLASSICAL_SCOTIA_FULLNESS_G1"
 
     return _geometry(
@@ -554,7 +581,7 @@ def make_classical_scotia(
 
 
 def _clamp_bias(bias: float) -> float:
-    return min(0.85, max(0.15, float(bias)))
+    return compound_geometry._clamp_bias(bias)
 
 
 def _cyma_biarc_geometry(
@@ -646,12 +673,12 @@ def make_cyma_recta(
 
     # Preserve the established Fullness construction:
     # lower lobe horizontal -> vertical; upper lobe vertical -> horizontal.
-    first = conic_cubic((0.0, 0.0), (jx, 0.0), join, convex_fullness)
-    second = conic_cubic(join, (jx, height), (width, height), concave_fullness)
+    first = conic_spans((0.0, 0.0), (jx, 0.0), join, convex_fullness)
+    second = conic_spans(join, (jx, height), (width, height), concave_fullness)
     return _geometry(
         "CYMA_RECTA",
         "Cyma Recta / Ogee",
-        [first, second],
+        first + second,
         start_join="HARD",
         end_join="HARD",
         parameters={
@@ -696,12 +723,12 @@ def make_cyma_reversa(
     convex_fullness = _clamp_fullness(convex_fullness)
     join = (jx, jy)
 
-    first = conic_cubic((0.0, 0.0), (0.0, jy), join, concave_fullness)
-    second = conic_cubic(join, (width, jy), (width, height), convex_fullness)
+    first = conic_spans((0.0, 0.0), (0.0, jy), join, concave_fullness)
+    second = conic_spans(join, (width, jy), (width, height), convex_fullness)
     return _geometry(
         "CYMA_REVERSA",
         "Cyma Reversa / Reverse Ogee",
-        [first, second],
+        first + second,
         start_join="HARD",
         end_join="HARD",
         parameters={

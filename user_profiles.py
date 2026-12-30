@@ -28,6 +28,7 @@ _CATEGORY_NAMES = []
 _INDEX_LIBRARY_DIR = ""
 _INDEX_READY = False
 _VISIBLE_COUNT = 0
+_VISIBLE_KEY = None
 _FILTER_UPDATE_GUARD = False
 _LIBRARY_PATH_SYNC_GUARD = False
 
@@ -40,17 +41,30 @@ CATEGORY_UNCATEGORIZED = "__UNCATEGORIZED__"
 CATEGORY_ALL_LABEL = "All Categories"
 CATEGORY_UNCATEGORIZED_LABEL = "Uncategorized"
 STARTER_CATEGORIES = (
-    "Cornice / Crown",
-    "Casing / Architrave",
-    "Skirting / Baseboard",
-    "Chair Rail",
-    "Picture Rail",
-    "Panel Moulding",
-    "Door / Window Trim",
-    "Classical Orders",
-    "Cabinet / Furniture Mouldings",
-    "Other",
+    "Cornice & Ceiling",
+    "Skirting & Baseboard",
+    "Door & Window",
+    "Wall & Panel",
+    "Columns & Pilasters",
+    "Cabinet & Furniture",
+    "General & Custom",
 )
+# Compatibility aliases for the exact names supplied by previous CPC releases.
+# Resolve them at read time rather than rewriting a user's preset files.
+LEGACY_CATEGORY_ALIASES = {
+    "cornice / crown": "Cornice & Ceiling",
+    "casing / architrave": "Door & Window",
+    "skirting / baseboard": "Skirting & Baseboard",
+    "chair rail": "Wall & Panel",
+    "picture rail": "Wall & Panel",
+    "panel moulding": "Wall & Panel",
+    "door / window trim": "Door & Window",
+    "classical orders": "Columns & Pilasters",
+    "cabinet / furniture mouldings": "Cabinet & Furniture",
+    "other": "General & Custom",
+}
+_STARTER_CATEGORY_CASE = {name.casefold(): name for name in STARTER_CATEGORIES}
+
 
 
 def register():
@@ -166,6 +180,12 @@ def _clean_category_name(value) -> str:
     return " ".join(str(value or "").strip().split())
 
 
+def _canonical_category(value) -> str:
+    name = _clean_category_name(value)
+    key = name.casefold()
+    return LEGACY_CATEGORY_ALIASES.get(key, _STARTER_CATEGORY_CASE.get(key, name))
+
+
 def _normalize_tags(value) -> list[str]:
     if isinstance(value, str):
         raw = value.replace(";", ",").split(",")
@@ -184,11 +204,22 @@ def _normalize_tags(value) -> list[str]:
     return result
 
 
+def _category_and_tags(category, tags) -> tuple[str, list[str]]:
+    original = _clean_category_name(category)
+    canonical = _canonical_category(original)
+    tags = _normalize_tags(tags)
+    # Preserve the original classification as a searchable tag. The source
+    # document and its digest are unchanged until an explicit save/edit.
+    if original.casefold() in LEGACY_CATEGORY_ALIASES:
+        tags = _normalize_tags([*tags, original])
+    return canonical, tags
+
+
 def _unique_categories(values) -> list[str]:
     result = []
     seen = set()
     for value in values:
-        name = _clean_category_name(value)
+        name = _canonical_category(value)
         key = name.casefold()
         if not name or key in seen:
             continue
@@ -214,7 +245,17 @@ def _read_library_registry(settings=None) -> tuple[bool, list[str]]:
             return False, []
         if int(data.get("format_version", 0)) != LIBRARY_FORMAT_VERSION:
             return False, []
-        return True, _unique_categories(data.get("categories", []))
+        raw = data.get("categories", [])
+        if not isinstance(raw, list):
+            return False, []
+        categories = _unique_categories(raw)
+        # A complete old default set should adopt the new default order;
+        # retain any custom categories appended to it. An intentionally
+        # customized/subset registry otherwise keeps its own ordering.
+        original_keys = {_clean_category_name(value).casefold() for value in raw}
+        if LEGACY_CATEGORY_ALIASES.keys() <= original_keys:
+            categories = _unique_categories([*STARTER_CATEGORIES, *categories])
+        return True, categories
     except Exception:
         # A malformed library config must never hide valid .cpcprofile presets.
         return False, []
@@ -231,7 +272,7 @@ def _write_library_registry(settings, categories) -> None:
 
 def category_filter_value(settings) -> str:
     value = str(getattr(settings, "user_profile_category_filter", "") or "") if settings else ""
-    return value or CATEGORY_ALL
+    return _canonical_category(value) or CATEGORY_ALL
 
 
 def category_filter_is_real(settings) -> bool:
@@ -261,9 +302,7 @@ def _source_metadata(document) -> dict:
 
 def _classification_metadata(document) -> tuple[str, list[str]]:
     classification = document.get("classification") if isinstance(document.get("classification"), dict) else {}
-    category = _clean_category_name(classification.get("category", ""))
-    tags = _normalize_tags(classification.get("tags", []))
-    return category, tags
+    return _category_and_tags(classification.get("category", ""), classification.get("tags", []))
 
 
 def _rebuild_category_enum(settings=None) -> None:
@@ -301,7 +340,7 @@ def _ensure_index(settings=None) -> None:
 def add_category(settings, name: str) -> str:
     global _CATEGORY_NAMES
     _ensure_index(settings)
-    category = _clean_category_name(name)
+    category = _canonical_category(name)
     if not category:
         raise ValueError("Category name cannot be blank")
     if category.casefold() in {CATEGORY_ALL_LABEL.casefold(), CATEGORY_UNCATEGORIZED_LABEL.casefold()}:
@@ -322,7 +361,7 @@ def add_category(settings, name: str) -> str:
 
 def _ensure_category_registered(settings, category: str) -> None:
     global _CATEGORY_NAMES
-    category = _clean_category_name(category)
+    category = _canonical_category(category)
     if not category:
         return
     _ensure_index(settings)
@@ -336,8 +375,8 @@ def _ensure_category_registered(settings, category: str) -> None:
 def rename_category(settings, old_name: str, new_name: str) -> tuple[str, int]:
     global _CATEGORY_NAMES
     _ensure_index(settings)
-    old_name = _clean_category_name(old_name)
-    new_name = _clean_category_name(new_name)
+    old_name = _canonical_category(old_name)
+    new_name = _canonical_category(new_name)
     if not old_name or old_name.casefold() in {CATEGORY_ALL_LABEL.casefold(), CATEGORY_UNCATEGORIZED_LABEL.casefold()}:
         raise ValueError("Choose a real category to rename")
     if not any(old_name.casefold() == item.casefold() for item in _CATEGORY_NAMES):
@@ -348,7 +387,7 @@ def rename_category(settings, old_name: str, new_name: str) -> tuple[str, int]:
         raise ValueError(f"'{new_name}' is reserved by CPC")
     for item in _CATEGORY_NAMES:
         if item.casefold() == new_name.casefold() and item.casefold() != old_name.casefold():
-            raise ValueError(f"Category '{new_name}' already exists; 0.4.3 does not merge categories")
+            raise ValueError(f"Category '{new_name}' already exists; choose a different name")
 
     changed = 0
     for identifier, metadata in list(_METADATA_CACHE.items()):
@@ -358,6 +397,7 @@ def rename_category(settings, old_name: str, new_name: str) -> tuple[str, int]:
         classification = document.get("classification") if isinstance(document.get("classification"), dict) else {}
         classification = dict(classification)
         classification["category"] = new_name
+        classification["tags"] = _classification_metadata(document)[1]
         document["classification"] = classification
         _atomic_write_json(metadata["preset_path"], document)
         new_metadata = _metadata_for_document(document, metadata["preset_path"])
@@ -546,6 +586,14 @@ def _source_preset(settings, preset_id):
     return None
 
 
+def _canonical_snapshot(snapshot):
+    snapshot = dict(snapshot)
+    if "category" in snapshot:
+        snapshot["category"], snapshot["tags"] = _category_and_tags(
+            snapshot["category"], snapshot.get("tags", []))
+    return snapshot
+
+
 def metadata_for_save(obj, settings):
     """Read the object snapshot; support scenes loaded by earlier CPC builds."""
     if not obj:
@@ -554,11 +602,11 @@ def metadata_for_save(obj, settings):
     try:
         snapshot = json.loads(str(obj.get(_LIBRARY_METADATA_KEY, "") or "{}"))
         if identity and isinstance(snapshot, dict) and snapshot.get("preset_id") == identity:
-            return snapshot
+            return _canonical_snapshot(snapshot)
     except (ValueError, TypeError):
         pass
     candidate = _source_preset(settings, identity)
-    return profile_presets.library_metadata_snapshot(candidate[1]) if candidate else (
+    return _canonical_snapshot(profile_presets.library_metadata_snapshot(candidate[1])) if candidate else (
         {"preset_id":identity, "revision":1} if identity else {})
 
 
@@ -580,18 +628,65 @@ def overwrite_candidate(obj, settings):
     return {"path":path, "document":document, "token":token}
 
 
+def _preview_details(document, splines):
+    """Describe what can be edited or swept, using the indexed snapshot."""
+    def count(n, noun):
+        return f"{n} {noun}" + ("" if n == 1 else "s")
+
+    details = []
+    assembly = document.get("assembly")
+    if assembly:
+        members = assembly["members"]
+        boards = sum(m["role"] == "BOARD" for m in members)
+        details.append(count(len(members) - boards, "profile"))
+        if boards:
+            details.append(count(boards, "guide board"))
+    elif document.get("profile_type") == profile_presets.PROFILE_TYPE_PARAMETRIC:
+        # Packed components can span multiple recipe records.
+        records = document["recipe"]["records"]
+        instances = set()
+        for index, record in enumerate(records):
+            component = record.get("architectural_component") or {}
+            instances.add(component.get("instance_id") or index)
+        if instances:
+            details.append(count(len(instances), "component"))
+    closed = sum(bool(s.get("cyclic")) for s in splines)
+    details.append("Closed" if closed == len(splines) else "Open + closed" if closed else "Open")
+    return tuple(details)
+
+
+def _preview_dimensions(document):
+    """Measure saved cubic extrema once at indexing, in the load frame."""
+    from . import assemblies
+    try:
+        assembly = document.get("assembly")
+        geometry = assemblies.output(assembly)[0] if assembly else document["geometry"]
+        splines = geometry["splines"]
+        lo, hi = assemblies.bounds(splines)
+        return dict(width=hi.x-lo.x, height=hi.y-lo.y, paths=len(splines),
+                    details=_preview_details(document, splines),
+                    unit=assembly["unit"] if assembly else None,
+                    members=len(assembly["members"]) if assembly else 0)
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError, ArithmeticError):
+        # Missing optional preview information must never hide a legacy file.
+        return {}
+
+
 def _metadata_for_document(document, preset_path):
     preview = document.get("preview") if isinstance(document.get("preview"), dict) else {}
     preview_file = str(preview.get("file", "") or "")
     preview_path = os.path.join(os.path.dirname(preset_path), preview_file) if preview_file else ""
+    if str(preset_path).lower().endswith(".cpcassembly"):
+        preview_path=preset_path+".png"
     category, tags = _classification_metadata(document)
     source = _source_metadata(document)
     return {
+        "dimensions": _preview_dimensions(document),
         "identifier": os.path.basename(preset_path),
         "preset_id": str(document.get("id", "") or ""),
         "name": str(document.get("name", os.path.splitext(os.path.basename(preset_path))[0])),
         "description": str(document.get("description", "") or ""),
-        "profile_type": str(document.get("profile_type", profile_presets.PROFILE_TYPE_STATIC)),
+        "profile_type": "ASSEMBLY" if str(preset_path).lower().endswith(".cpcassembly") else str(document.get("profile_type", profile_presets.PROFILE_TYPE_STATIC)),
         "category": category,
         "tags": tags,
         "source_collection": source["collection"],
@@ -621,6 +716,8 @@ def save_profile_preset(
 ) -> dict:
     if not obj or obj.type != 'CURVE':
         raise ValueError("Select a complete Curve profile to save")
+    if obj.get("cpc_assembly_json"):
+        raise ValueError("Use Save Assembly to keep the assembly editable")
     if obj.get("cpc_part"):
         raise ValueError("Commit the CPC construction first, then save the completed profile preset")
 
@@ -648,8 +745,7 @@ def save_profile_preset(
     else:
         stem, preset_path, preview_path = _unique_paths(directory, name or obj.name)
     identity, provenance = profile_presets.next_preset_identity(inherited,overwrite_document=replaced)
-    category = _clean_category_name(category)
-    tags = _normalize_tags(tags)
+    category, tags = _category_and_tags(category, tags)
 
     if preset_type == profile_presets.PROFILE_TYPE_PARAMETRIC:
         geometry_data = curve_geometry_snapshot(obj, static_visible=False)
@@ -724,6 +820,8 @@ def save_profile_preset(
     _METADATA_CACHE[metadata["identifier"]] = metadata
     _rebuild_category_enum(settings)
 
+    if getattr(settings,"library_kind","ALL")=="ASSEMBLY":
+        settings.library_kind="PROFILE"
     # Keep the newly saved preset visible so both selector views can select it.
     try:
         search = str(getattr(settings, "user_profile_search", "") or "").strip()
@@ -753,6 +851,9 @@ def save_profile_preset(
 def load_document(path: str) -> dict:
     with open(path, "r", encoding="utf-8") as handle:
         data = json.load(handle)
+    if str(path).lower().endswith(".cpcassembly"):
+        from .assemblies import validate
+        return validate(data)
     return profile_presets.validate_preset_document(data)
 
 
@@ -820,6 +921,9 @@ def load_profile_preset(context, settings, identifier: str):
     if not metadata:
         raise ValueError("Choose a User Profile preset")
     document = load_document(metadata["preset_path"])
+    if document.get("profile_type")=="ASSEMBLY":
+        from .assemblies import load
+        return load(context,document),document
     name = str(document.get("name", "User Profile") or "User Profile")
     coll = library.ensure_profile_collection(context.scene)
     obj = _new_curve_from_geometry(document["geometry"], name, coll)
@@ -844,10 +948,11 @@ def load_profile_preset(context, settings, identifier: str):
         ) else "SAMPLED"
         obj["cpc_recipe_geometry_hash"] = curve_authority_hash(obj)
 
-    for selected in list(context.selected_objects):
-        selected.select_set(False)
-    obj.select_set(True)
-    context.view_layer.objects.active = obj
+    if context.mode=='OBJECT':
+        for selected in list(context.selected_objects):
+            selected.select_set(False)
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
     settings.active_profile = obj
     try:
         from . import properties
@@ -891,8 +996,7 @@ def update_preset_metadata(
     display_name = str(name or "").strip()
     if not display_name:
         raise ValueError("Preset name cannot be blank")
-    category = _clean_category_name(category)
-    tags = _normalize_tags(tags)
+    category, tags = _category_and_tags(category, tags)
 
     document["name"] = display_name
     document["description"] = str(description or "").strip()
@@ -946,7 +1050,7 @@ def _iter_preset_files(settings):
     except OSError:
         return
     for filename in names:
-        if filename.lower().endswith(".cpcprofile"):
+        if filename.lower().endswith((".cpcprofile",".cpcassembly")):
             yield os.path.join(directory, filename)
 
 
@@ -978,7 +1082,7 @@ def _matches_category(metadata, category_filter: str) -> bool:
         return True
     if category_filter == CATEGORY_UNCATEGORIZED:
         return not category
-    return category.casefold() == category_filter.casefold()
+    return category.casefold() == _canonical_category(category_filter).casefold()
 
 
 def _release_previews_except(preview_paths) -> None:
@@ -1006,7 +1110,11 @@ def _preview_icon(metadata, *, force_reload=False) -> int:
     if not os.path.isfile(preview_path):
         try:
             document = load_document(metadata["preset_path"])
-            generate_thumbnail(document["geometry"], preview_path)
+            if document["profile_type"]=="ASSEMBLY":
+                from .assemblies import output
+                generate_thumbnail(output(document["assembly"])[0],preview_path)
+            else:
+                generate_thumbnail(document["geometry"], preview_path)
         except Exception:
             return 0
     key = os.path.normcase(os.path.abspath(preview_path))
@@ -1020,8 +1128,12 @@ def _preview_icon(metadata, *, force_reload=False) -> int:
         return 0
 
 
+def _view_key(settings):
+    return (_INDEX_LIBRARY_DIR, getattr(settings,"library_kind","ALL"),
+            category_filter_value(settings), getattr(settings,"user_profile_search",""))
+
 def rebuild_visible(settings=None, *, force_preview_reload=False):
-    global _ENUM_CACHE, _VISIBLE_COUNT
+    global _ENUM_CACHE, _VISIBLE_COUNT, _VISIBLE_KEY
     if not _INDEX_READY:
         return refresh_library(settings, force_reload=force_preview_reload)
 
@@ -1029,6 +1141,9 @@ def rebuild_visible(settings=None, *, force_preview_reload=False):
     search = str(getattr(settings, "user_profile_search", "") or "").strip() if settings else ""
     metadata_values = list(_METADATA_CACHE.values())
 
+    kind=getattr(settings,"library_kind","ALL")
+    if kind!="ALL":
+        metadata_values=[m for m in metadata_values if (m["profile_type"]=="ASSEMBLY")==(kind=="ASSEMBLY")]
     # Search is deliberately global: while text is present, Category is ignored.
     if search:
         visible = [item for item in metadata_values if _matches_search(item, search)]
@@ -1043,22 +1158,32 @@ def rebuild_visible(settings=None, *, force_preview_reload=False):
         icon_id = _preview_icon(metadata, force_reload=force_preview_reload)
         profile_type = metadata["profile_type"]
         type_label = "Editable CPC" if profile_type == profile_presets.PROFILE_TYPE_PARAMETRIC else "Static Curve"
+        if profile_type=="ASSEMBLY": type_label="Assembly"
         category_label = metadata.get("category") or CATEGORY_UNCATEGORIZED_LABEL
         description = metadata.get("description") or f"{type_label} • {category_label}"
-        entries.append((metadata["identifier"], metadata["name"], description, icon_id, len(entries)))
+        entries.append((metadata["identifier"], ("[A] " if profile_type=="ASSEMBLY" else "")+metadata["name"], description, icon_id, len(entries)))
 
     if not entries:
-        entries = [("__NONE__", "No User Profiles", "No profiles match the current browser", 0, 0)]
+        entries = [("__NONE__", "No matching presets", "No presets match the current browser", 0, 0)]
+    # Blender stores an integer for dynamic enums. Never let a stale index
+    # identify a preset from a different filter, scene or undo state.
+    old_id=None
+    if hasattr(settings,"get"):
+        index=settings.get("user_profile_selected",0)
+        if isinstance(index,int) and 0<=index<len(_ENUM_CACHE):
+            old_id=_ENUM_CACHE[index][0]
+    _VISIBLE_KEY=_view_key(settings)
     _ENUM_CACHE = entries
 
     if settings is not None:
         valid = {item[0] for item in entries}
-        selected = str(getattr(settings, "user_profile_selected", "") or "")
-        if selected not in valid:
-            try:
-                settings.user_profile_selected = entries[0][0]
-            except Exception:
-                pass
+        try:
+            if hasattr(settings,"get"):
+                settings.user_profile_selected=old_id if old_id in valid else entries[0][0]
+            elif getattr(settings,"user_profile_selected","") not in valid:
+                settings.user_profile_selected=entries[0][0]
+        except (AttributeError, RuntimeError, TypeError):
+            pass
     return entries
 
 
@@ -1092,11 +1217,13 @@ def refresh_library(settings=None, *, force_reload=False):
 
     # Recover gracefully when the Scene stores a category from a different library.
     if settings is not None:
+        raw_filter = str(getattr(settings, "user_profile_category_filter", "") or "")
         current = category_filter_value(settings)
         valid_categories = {item[0] for item in _CATEGORY_ENUM_CACHE}
-        if current not in valid_categories:
+        target = current if current in valid_categories else CATEGORY_ALL
+        if raw_filter != target:
             try:
-                settings.user_profile_category_filter = CATEGORY_ALL
+                settings.user_profile_category_filter = target
             except Exception:
                 pass
     return rebuild_visible(settings, force_preview_reload=force_reload)
@@ -1105,7 +1232,7 @@ def refresh_library(settings=None, *, force_reload=False):
 def enum_items(self, context):
     settings = self
     _ensure_index(settings)
-    if not _ENUM_CACHE:
+    if not _ENUM_CACHE or _VISIBLE_KEY!=_view_key(settings):
         rebuild_visible(settings)
     return _ENUM_CACHE
 

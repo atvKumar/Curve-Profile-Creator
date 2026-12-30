@@ -2,7 +2,7 @@ import bpy
 from bpy.types import Operator, Panel
 from bpy.props import StringProperty
 
-from . import architectural_components, architectural_recipes, compound_geometry, placement_parameters, primitives, user_profiles, viewport_overlay
+from . import architectural_components, architectural_recipes, compound_geometry, placement_parameters, primitives, user_profiles, viewport_overlay, semantic_paths
 from . import EXTENSION_VERSION, component_palette, viewport_semantics, geometry, profile_optimizer
 
 
@@ -33,15 +33,12 @@ def _disclosure(layout, owner, prop_name, label):
     return expanded
 
 
-def _draw_arc_intent(layout, primitive_id):
-    if primitive_id == 'OVOLO':
-        info = layout.row()
-        info.enabled = False
-        info.label(text="Convex • projecting arc")
-    elif primitive_id == 'CAVETTO':
-        info = layout.row()
-        info.enabled = False
-        info.label(text="Concave • recessed / hollow arc")
+def _draw_edit_anchor(layout, obj):
+    row = layout.row(align=True)
+    row.label(text="Anchor")
+    selected = int(obj.get("cpc_anchor_index", 0))
+    for anchor, text in ((0, "Start"), (1, "End")):
+        row.operator("cpc.set_edit_anchor", text=text, depress=selected == anchor).anchor = anchor
 
 
 def _draw_primitive_params(layout, owner, primitive_id, prefix="parametric_"):
@@ -66,7 +63,7 @@ def _draw_primitive_params(layout, owner, primitive_id, prefix="parametric_"):
             if primitive_id == 'TORUS':
                 hint = layout.row()
                 hint.enabled = False
-                hint.label(text="Depth = Chord / 2 gives a true semicircle")
+                hint.label(text="Semicircle: Depth = Chord / 2")
         else:
             prop("shape_mode", "Arc Shape")
             row = layout.row(align=True)
@@ -85,7 +82,7 @@ def _draw_primitive_params(layout, owner, primitive_id, prefix="parametric_"):
             prop("arc_depth", "Primary Arc Depth")
             info = layout.row()
             info.enabled = False
-            info.label(text="Circular biarc • G1 join • companion lobe is derived")
+            info.label(text="G1 biarc • derived lobe")
         else:
             prop("bias", "Bias")
             row = layout.row(align=True)
@@ -95,7 +92,7 @@ def _draw_primitive_params(layout, owner, primitive_id, prefix="parametric_"):
 
 def _draw_outer_extensions(layout,owner,prefix):
     box=layout.box()
-    box.label(text="End Fillets / Extensions")
+    box.label(text="End Fillets")
     row=box.row(align=True)
     row.prop(owner,prefix+"start_enabled",text="Start")
     row.prop(owner,prefix+"end_enabled",text="End")
@@ -109,9 +106,7 @@ def _draw_outer_extensions(layout,owner,prefix):
     for side in ("start","end"):
         box.prop(owner,prefix+side+"_direction",text=side.title()+" Direction")
         if getattr(owner,prefix+side+"_direction")=="CUSTOM":
-            box.prop(owner,prefix+side+"_angle",text="Angle")
-    box.label(text="U/I Toggle • F/J Length • Q Equal")
-    box.label(text="G/B Direction • Shift reverse")
+            box.prop(owner,prefix+side+"_angle",text=side.title()+" Angle")
 
 
 def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
@@ -119,9 +114,22 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
     def prop(name, text=None, **kwargs):
         layout.prop(owner, prefix + name, text=text or "", **kwargs)
 
-    from . import semantic_paths
+    from .component_handles import KINDS
+    if prefix=="cpc_arch_" and component_id in KINDS:
+        handles=layout.row()
+        handles.operator_context="INVOKE_DEFAULT"
+        handles.operator("cpc.component_handles",text="Edit Handles",icon="CURVE_BEZCURVE")
     outer=component_id in semantic_paths.EXTENSION_IDS
     component_id=semantic_paths.WRAPPED.get(component_id,component_id)
+    if component_id=="BEZIER_PROFILE":
+        prop("width","Chord")
+        for side in ("start","end"):
+            row=layout.row(align=True)
+            row.prop(owner,prefix+"bezier_"+side+"_x",text=side.title()+" X")
+            row.prop(owner,prefix+"bezier_"+side+"_y",text="Y")
+        if prefix=="cpc_arch_":
+            layout.operator("cpc.edit_bezier_handles",text="Edit Handles",icon="CURVE_BEZCURVE")
+        return
     if outer and component_id=="LINE":
         prop("width","Length")
         _draw_outer_extensions(layout,owner,prefix)
@@ -138,8 +146,6 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
         if getattr(owner,prefix+"nose_mode")!="NONE":
             prop("nose_projection","Projection")
             prop("nose_depth","Nose Depth")
-        layout.label(text="W/H tread/rise • N count • K index")
-        layout.label(text="D/F nose size • M nose type • Shift+Q equal")
         if outer: _draw_outer_extensions(layout,owner,prefix)
         return
     if component_id == "QUIRK_BEAD":
@@ -154,15 +160,12 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
                 row=layout.row(align=True)
                 row.prop(owner,prefix+"quirk_start_width",text="Width")
                 row.prop(owner,prefix+"quirk_start_depth",text="Depth")
-            layout.label(text="F/J: Equal Width/Depth")
         else:
             for side in ("start","end"):
                 if mode in {"BOTH",side.upper()}:
                     row=layout.row(align=True)
                     row.prop(owner,prefix+"quirk_"+side+"_width",text=side.title()+" Width")
                     row.prop(owner,prefix+"quirk_"+side+"_depth",text="Depth")
-            layout.label(text="F/J Start • H/T End")
-        layout.label(text="W/D bead • Shift+Q Equal • M mode")
         if outer: _draw_outer_extensions(layout,owner,prefix)
         return
     fillet_components = {
@@ -180,25 +183,16 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
         row.prop(owner, prefix + "height", text="Rise")
         if not outer:
             prop("fillet_a", "Fillet")
-            hint = layout.row()
-            hint.enabled = False
-            hint.label(text="Equal horizontal fillets • diagonal angle derived from Run/Rise")
 
     if component_id == 'V_GROOVE':
         row = layout.row(align=True)
         row.prop(owner, prefix + "width", text="Width")
         row.prop(owner, prefix + "height", text="Depth")
-        hint = layout.row()
-        hint.enabled = False
-        hint.label(text="Centered V • both flank angles derived from local points")
 
     if component_id == 'REBATE':
         row = layout.row(align=True)
         row.prop(owner, prefix + "width", text="Width")
         row.prop(owner, prefix + "height", text="Depth")
-        hint = layout.row()
-        hint.enabled = False
-        hint.label(text="Three-line rectangular recess • no stored child angles")
 
     if component_id in arc_depth_components:
         prop("arc_construction_mode", "Construction")
@@ -226,7 +220,7 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
             prop("arc_depth", "Primary Arc Depth")
             info = layout.row()
             info.enabled = False
-            info.label(text="Circular biarc • G1 join • companion lobe is derived")
+            info.label(text="G1 biarc • derived lobe")
         else:
             prop("bias", "Cyma Bias")
             row = layout.row(align=True)
@@ -248,11 +242,7 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
 
     if component_id in architectural_recipes.DIRECTIONAL_COMPONENTS and not outer:
         directions = layout.column(align=True)
-        directions.label(text="Extension Directions (Local)")
-        directions.label(text="G: Start direction • B: End direction")
-        directions.label(text="F: Start length • J: End length")
-        if component_id in architectural_recipes.FILLET_PAIR_COMPONENTS:
-            directions.label(text="Q: Equal lengths • J unlinks on edit")
+        directions.label(text="Local Directions")
         for side in ("start", "end"):
             directions.prop(owner, prefix + side + "_direction", text=side.title())
             if getattr(owner, prefix + side + "_direction") == 'CUSTOM':
@@ -277,7 +267,7 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
 
             hint = layout.row()
             hint.enabled = False
-            hint.label(text="New Nose default: Depth = Chord / 2 (true half-round)")
+            hint.label(text="Half-round: Depth = Chord / 2")
         else:
             # Fullness remains the alternate construction mode.
             row = layout.row(align=True)
@@ -301,8 +291,6 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
             row = layout.row(align=True)
             row.prop(owner, prefix+"scotia_start_tension", text="Start Tension")
             row.prop(owner, prefix+"scotia_end_tension", text="End Tension")
-            layout.label(text="D/F: P1 X/Y • J/K: P2 X/Y")
-            layout.label(text="L: Start Tension • T: End Tension")
             if prefix == "cpc_arch_":
                 try:
                     import json
@@ -317,7 +305,7 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
                 solution = compound_geometry.solve_classical_scotia(
                     float(getattr(owner, prefix+"height")),
                     float(getattr(owner, prefix+"width")))
-                layout.label(text=f"Lower : Upper radius = {solution.radius_ratio:.2f} : 1")
+                layout.label(text=f"Radius ratio: {solution.radius_ratio:.2f} : 1")
             except Exception:
                 pass
             if getattr(owner, prefix+"arc_construction_mode") == 'FULLNESS':
@@ -325,7 +313,7 @@ def _draw_arch_params(layout, owner, component_id, prefix="arch_"):
                 row.prop(owner, prefix+"fullness", text="Upper Fullness")
                 row.prop(owner, prefix+"secondary_fullness", text="Lower Fullness")
             else:
-                layout.label(text="Two quarter circles • G1 join")
+                layout.label(text="G1 quarter-circle join")
 
     if component_id == 'SINGLE_STEP':
         row = layout.row(align=True)
@@ -433,17 +421,158 @@ class CPC_OT_ManualEditComponent(Operator):
                 params.prop(obj,"cpc_param_width",text="Projection")
                 params.prop(obj,"cpc_param_height",text="Height")
         params.prop(obj,"cpc_part_rotation",text="Rotation")
-        row = layout.row(align=True)
-        row.label(text="Edit Anchor")
-        for anchor,label in ((0,"Start"),(1,"End")):
-            op = row.operator("cpc.set_edit_anchor",text=label,
-                              depress=int(obj.get("cpc_anchor_index",0))==anchor)
-            op.anchor=anchor
-        layout.prop(context.scene.cpc_settings,"maintain_connected_parts",text="Maintain Connected Parts")
-        layout.label(text="Live edits • click outside to close",icon='INFO')
+        _draw_edit_anchor(layout, obj)
+        layout.prop(context.scene.cpc_settings,"maintain_connected_parts",text="Keep Connections")
 
     def execute(self, context):
         return {'FINISHED'}
+
+
+_picker_handles = []
+
+
+class CPC_OT_PresetNames(Operator):
+    """Choose a preset by name. Scroll or use the arrow keys and Enter"""
+    bl_idname = "cpc.preset_names"
+    bl_label = "Choose Preset"
+    bl_options = {'INTERNAL', 'BLOCKING'}
+
+    def invoke(self, context, event):
+        settings = context.scene.cpc_settings
+        # Keep identifiers, never enum indices, across filter changes.
+        self._presets = [(key, name) for key, name, *_ in user_profiles.enum_items(settings, context)
+                      if key != "__NONE__"]
+        region = next((r for r in context.area.regions if r.type == 'WINDOW'), None)
+        if not self._presets or not region:
+            return {'CANCELLED'}
+        self.area, self.region = context.area, region
+        self.index = next((i for i, (key, _) in enumerate(self._presets)
+                           if key == settings.user_profile_selected), 0)
+        self.scale = scale = viewport_overlay._ui_scale(context)
+        self.pitch = 32 * scale
+        with context.temp_override(region=region):
+            left, self.right, margin = viewport_overlay._hud_available(context)
+        self.left = max(left, self.right - 520*scale)
+        self.detail_width = 184*scale if self.right-self.left >= 365*scale else 0.
+        self._sizes = {}
+        self.rows = min(12, len(self._presets), int((region.height-2*margin)/self.pitch))
+        if self.rows < 1 or self.right-self.left < 80*scale:
+            self.report({'INFO'}, "Use the thumbnail browser or widen the viewport")
+            return {'CANCELLED'}
+        self.top = min(region.height-margin, max(event.mouse_y-region.y+self.pitch/2,
+                                                margin+self.pitch*self.rows))
+        self.first = min(len(self._presets)-self.rows, max(0,self.index-self.rows//2))
+        self.handler = bpy.types.SpaceView3D.draw_handler_add(self.draw_names, (), 'WINDOW', 'POST_PIXEL')
+        _picker_handles.append(self.handler)
+        context.window_manager.modal_handler_add(self)
+        self.area.tag_redraw()
+        return {'RUNNING_MODAL'}
+
+    def draw_names(self):
+        if bpy.context.region != self.region:
+            return
+        import blf
+        rect = viewport_overlay._rectangle
+        detail = self.detail_width if self.top >= 5*self.pitch else 0.
+        edge = self.right-detail
+        bottom = self.top-self.rows*self.pitch
+        rect(self.left, bottom, self.right, self.top, (.035,.04,.05,1.))
+        viewport_overlay._font_setup(0, 17*self.scale)
+        try:
+            if detail:
+                from . import dimension_tools
+                key = self._presets[self.index][0]
+                if key not in self._sizes:
+                    settings = bpy.context.scene.cpc_settings
+                    meta = user_profiles.metadata_for_identifier(settings, key)
+                    dims = meta.get("dimensions") if meta else None
+                    self._sizes[key] = dimension_tools.library_size(bpy.context, dims) if dims else None
+                if self._sizes[key]:
+                    rect(edge, min(bottom,self.top-4*self.pitch), self.right, self.top, (.055,.065,.08,1.))
+                    for j, (label, value) in enumerate(zip(("Width","Height"),self._sizes[key])):
+                        y = self.top-(2*j+.75)*self.pitch
+                        blf.size(0,14*self.scale)
+                        blf.color(0,.74,.8,.87,1.)
+                        blf.position(0,edge+14*self.scale,y,0)
+                        blf.draw(0,label)
+                        blf.size(0,21*self.scale)
+                        w = blf.dimensions(0,value)[0]
+                        if w > detail-26*self.scale:
+                            blf.size(0,21*self.scale*(detail-26*self.scale)/w)
+                        blf.color(0,1.,1.,1.,1.)
+                        blf.position(0,edge+14*self.scale,y-self.pitch,0)
+                        blf.draw(0,value)
+            blf.size(0,17*self.scale)
+            for i in range(self.first, self.first+self.rows):
+                y = self.top-(i+1-self.first)*self.pitch
+                if i == self.index:
+                    rect(self.left+2,y+1,edge-2,y+self.pitch-1,(.05,.22,.37,1.))
+                text = self._presets[i][1][:128]
+                while text and blf.dimensions(0,text)[0] > edge-self.left-24*self.scale:
+                    text = text[:-2]+'…' if len(text)>1 else ''
+                w = blf.dimensions(0,text)[0]
+                blf.color(0,.97,.97,.97,1.)
+                blf.position(0,(self.left+edge-w)/2,y+.31*self.pitch,0)
+                blf.draw(0,text)
+            if self.rows < len(self._presets):
+                unit = self.rows*self.pitch/len(self._presets)
+                rect(edge-4*self.scale, self.top-(self.first+self.rows)*unit,
+                     edge, self.top-self.first*unit, (.42,.55,.68,1.))
+        finally:
+            viewport_overlay._font_teardown(0)
+
+    def cancel(self, context):
+        if self.handler in _picker_handles:
+            bpy.types.SpaceView3D.draw_handler_remove(self.handler, 'WINDOW')
+            _picker_handles.remove(self.handler)
+        if context.area:
+            context.area.tag_redraw()
+
+    def modal(self, context, event):
+        key = event.type
+        if context.area != self.area or key in {'ESC','RIGHTMOUSE','WINDOW_DEACTIVATE'}:
+            self.cancel(context)
+            return {'CANCELLED'}
+        x, y = event.mouse_x-self.region.x, event.mouse_y-self.region.y
+        row = int((self.top-y)//self.pitch)
+        edge = self.right - (self.detail_width if self.top >= 5*self.pitch else 0.)
+        inside = self.left <= x <= edge and 0 <= row < self.rows
+        if key == 'MOUSEMOVE' and inside:
+            self.index = self.first+row
+        if event.value == 'PRESS':
+            if key in {'LEFTMOUSE','RET','NUMPAD_ENTER'}:
+                self.cancel(context)
+                if key == 'LEFTMOUSE' and not inside:
+                    return {'CANCELLED'}
+                index = self.first+row if key == 'LEFTMOUSE' else self.index
+                identifier = self._presets[index][0]
+                settings = context.scene.cpc_settings
+                if any(item[0]==identifier for item in user_profiles.enum_items(settings,context)):
+                    settings.user_profile_selected = identifier
+                    return {'FINISHED'}
+                return {'CANCELLED'}
+            if key in {'WHEELUPMOUSE','WHEELDOWNMOUSE'}:
+                step = -1 if key=='WHEELUPMOUSE' else 1
+                self.first = min(len(self._presets)-self.rows,max(0,self.first+step))
+                self.index = self.first+(row if inside else 0)
+            elif key in {'UP_ARROW','DOWN_ARROW'}:
+                self.index = min(len(self._presets)-1,max(0,self.index+(-1 if key=='UP_ARROW' else 1)))
+                self.first = max(self.index-self.rows+1,min(self.first,self.index))
+        self.area.tag_redraw()
+        return {'RUNNING_MODAL'}
+
+
+def _library_icon_scale(sidebar_width):
+    """Use the thumbnail column up to the native preview resolution."""
+    return min(16., max(1., (sidebar_width - 44.) * .60 / 16.))
+
+
+def _library_detail_layout(size, count):
+    # Share the icon's vertical budget across two dimensions and 1–3 details.
+    # A small inset keeps the text inside the thumbnail edges at narrow widths.
+    height = .90 * size * (16. / 20.)
+    line = min(1.15, height / count)
+    return line, max(0., (height - count*line) / 2.)
 
 
 class CPC_PT_Main(Panel):
@@ -456,27 +585,54 @@ class CPC_PT_Main(Panel):
     def draw(self, context):
         layout = self.layout
         settings = context.scene.cpc_settings
+        from . import assembly_editor
+        if assembly_editor.session and assembly_editor.session.area==context.area:
+            assembly_editor.panel(layout,context)
+            return
         row = layout.row(align=True)
-        row.label(text=f"Curve Profile Creator {EXTENSION_VERSION}", icon='INFO')
+        row.label(text=f"v{EXTENSION_VERSION}", icon='INFO')
         row.prop(settings, "viewport_guides", text="", icon='OVERLAY', toggle=True)
+        row.prop(settings, "measure_dimensions", text="", icon='DRIVER_DISTANCE', toggle=True)
+        if settings.measure_dimensions:
+            row=layout.row(align=True)
+            row.prop(settings,"measure_units",text="")
+            options=layout.row(align=True)
+            options.prop(settings,"measure_show_size",text="W / H",toggle=True)
+            options.prop(settings,"measure_show_junctions",text="Junctions",toggle=True)
+            if settings.measure_show_junctions:
+                layout.row(align=True).prop(settings,"measure_angle_mode",expand=True)
+            if settings.measure_units in {'ARCH','FRACTION'}:
+                row=layout.row(align=True)
+                row.prop(settings,"measure_fraction_mode",text="")
+                row.prop(settings,"measure_denominator",text="Den")
 
         addon = context.preferences.addons.get(__package__)
         owner = addon.preferences if addon and hasattr(addon.preferences, "ui_tab") else settings
         layout.prop(owner, "ui_tab", expand=True)
-        if owner.ui_tab == 'BUILD':
+        if owner.ui_tab not in {'ASSEMBLY', 'LIBRARY', 'SWEEP'}:
             selected = _selected_cpc_part(context)
             if selected and selected.get("cpc_parametric"):
                 row = layout.row(align=True)
-                row.operator("cpc.manual_edit_component",text="Manual Edit Selected",icon='PREFERENCES')
                 if viewport_overlay.dimension_edit_active():
-                    row.operator("cpc.viewport_dimension_edit",text="Exit E",icon='CANCEL')
+                    row.operator("cpc.viewport_dimension_edit",text="Exit Edit (E)",icon='CANCEL')
+                else:
+                    row.operator("cpc.manual_edit_component",text="Manual Edit",icon='PREFERENCES')
+                    from .component_handles import KINDS, CYMA, ROUND, NOSE
+                    kind=selected.get("cpc_arch_component_id")
+                    if kind in KINDS:
+                        row.operator_context='INVOKE_DEFAULT'
+                        label="Curve Options" if kind in CYMA|ROUND|{NOSE,'SCOTIA_PROFILE'} else "Edit Handles"
+                        row.operator("cpc.component_handles",text=label,icon='CURVE_BEZCURVE')
             self._draw_construction(layout, context, settings)
             self._draw_build(layout, context, settings)
+        elif owner.ui_tab == 'ASSEMBLY':
+            assembly_editor.panel(layout,context)
         elif owner.ui_tab == 'LIBRARY':
             self._draw_user_profiles(layout, context, settings)
         else:
             self._draw_sweep(layout, context, settings)
-            self._draw_optimizer(layout, context, settings)
+            if context.mode!="EDIT_MESH":
+                self._draw_optimizer(layout, context, settings)
 
     def _draw_construction(self, layout, context, settings):
         box = layout.box()
@@ -488,7 +644,7 @@ class CPC_PT_Main(Panel):
         shortcut = getattr(owner,"repeat_shortcut","SHIFT_R")
         label = {"SHIFT_R":"Shift+R","SPACE":"Space","SHIFT_SPACE":"Shift+Space","NONE":""}.get(shortcut,"")
         box.operator("cpc.repeat_along_tangent",
-                     text="Repeat Along Tangent"+(f" ({label})" if label else ""),icon='DUPLICATE')
+                     text="Repeat Tangent"+(f" ({label})" if label else ""),icon='DUPLICATE')
         field = {'BASIC': 'parametric_part',
                  'CONSTRUCTED': 'constructed_shape',
                  'ARCH': 'arch_component'}[settings.construction_kind]
@@ -510,7 +666,7 @@ class CPC_PT_Main(Panel):
             'NOSE_COVE': "Nose/Cove", 'CLASSICAL_SCOTIA': "Scotia",
             'OVOLO_PROFILE': "Ovolo", 'CAVETTO_PROFILE': "Cavetto", 'TORUS_PROFILE': "Torus",
             'CYMA_RECTA_PROFILE': "Cyma R.", 'CYMA_REVERSA_PROFILE': "Cyma Rev.",
-            'QUIRK_BEAD': "Quirk Bead", 'STEP_PROFILE': "Step",
+            'QUIRK_BEAD': "Quirk Bead", 'STEP_PROFILE': "Step", 'BEZIER_PROFILE': "Bézier",
             'LINE_PROFILE':"Line",'CHAMFER_PROFILE':"Chamfer",'V_GROOVE_PROFILE':"V-Groove",
             'REBATE_PROFILE':"Rebate",'NOSE_COVE_PROFILE':"Nose/Cove",'SCOTIA_PROFILE':"Scotia",
         }
@@ -532,7 +688,7 @@ class CPC_PT_Main(Panel):
                 depress=selected,
             )
             op.component_id = ident
-        box.operator("cpc.draw_profile", text="Draw Profile", icon='CURVE_BEZCURVE')
+        box.operator("cpc.draw_profile", text="Draw", icon='CURVE_BEZCURVE')
         # Keep the existing native workflow until the new Draw tool is validated.
         row = box.row(align=True)
         row.operator("cpc.add_custom_bezier", text="Add Bézier", icon='CURVE_BEZCURVE')
@@ -543,27 +699,31 @@ class CPC_PT_Main(Panel):
         params = box.column(align=True)
         if settings.construction_kind in {'ARCH', 'CONSTRUCTED'}:
             _draw_arch_params(params, settings, part, prefix="arch_")
-            box.operator("cpc.place_architectural_component", text="Place Component", icon='ADD')
+            box.operator("cpc.place_architectural_component", text="Place", icon='ADD')
         else:
             _draw_primitive_params(params, settings, part, prefix="parametric_")
-            box.operator("cpc.place_part", text="Place Component", icon='ADD')
+            box.operator("cpc.place_part", text="Place", icon='ADD')
 
+        box.prop(settings,"handle_stage")
         snap = box.column(align=True)
-        snap.label(text="Snapping", icon='SNAP_ON')
+        snap.label(text="Snap", icon='SNAP_ON')
         row = snap.row(align=True)
+        row.prop(settings, "snap_axes", text="Axes", toggle=True)
         row.prop(settings, "snap_grid", text="Grid", toggle=True)
         row.prop(settings, "snap_endpoints", text="End", toggle=True)
         row.prop(settings, "snap_tangents", text="Tan", toggle=True)
         row.prop(settings, "snap_midpoints", text="Mid", toggle=True)
         if settings.snap_grid:
             snap.prop(settings, "snap_grid_spacing", text="Spacing")
+            snap.prop(settings, "snap_divisions", text="Divisions")
         if _disclosure(box, settings, "show_placement_advanced", "Placement Settings"):
             advanced = box.box()
             row = advanced.row(align=True)
             row.prop(settings, "snap_pixels", text="Snap Radius")
             row.prop(settings, "rotation_snap_degrees", text="Rotation Snap°")
-            advanced.label(text="Priority: endpoints → tangents → midpoints → grid")
-            advanced.label(text="Tab endpoint • X/Y flip • Wheel scale • A auto-align • R rotate")
+            advanced.label(text="End → Tan → Mid → Grid")
+            advanced.label(text="Tab Anchor • X/Y Flip • R Rotate")
+            advanced.label(text="Wheel Size • A Align")
             if settings.construction_kind in {'ARCH', 'CONSTRUCTED'}:
                 component_id = settings.constructed_shape if settings.construction_kind == 'CONSTRUCTED' else settings.arch_component
                 param_map = placement_parameters.architectural_parameters(
@@ -576,29 +736,24 @@ class CPC_PT_Main(Panel):
                     arc_mode=settings.parametric_arc_construction_mode,
                     shape_mode=settings.parametric_shape_mode,
                 )
+            # Separate short key groups rather than a single clipped label.
             shortcut_text = placement_parameters.shortcut_text(param_map)
             if shortcut_text:
-                advanced.label(text=shortcut_text + " • LMB commit • Esc cancel")
-            note = advanced.row()
-            note.enabled = False
-            note.label(text="Only semantic parameters valid for the selected component are shown")
+                for group in shortcut_text.split(" • "):
+                    advanced.label(text=group)
+            if settings.construction_kind in {'ARCH', 'CONSTRUCTED'} and component_id in architectural_recipes.DIRECTIONAL_COMPONENTS:
+                advanced.label(text="G/B Direction • Shift Reverse")
+                advanced.label(text="F/J: Length → Angle")
+                if component_id in semantic_paths.EXTENSION_IDS:
+                    advanced.label(text="U/I Enable • Q Equal")
+            advanced.label(text="Enter Accept • Esc Cancel")
 
     def _draw_selected_part(self, box, context, settings, selected):
         if selected.get("cpc_custom_bezier"):
             selected_box = box.box()
-            selected_box.label(text=f"Selected Part • Custom Bézier • {selected.name}", icon='OUTLINER_OB_CURVE')
-            note = selected_box.row()
-            note.enabled = False
-            note.label(text="Native Blender control points + handles • first point is CPC local origin")
-            note = selected_box.row()
-            note.enabled = False
-            note.label(text="Tab/Edit Mode to reshape • CPC preserves entry/exit connectivity")
-            selected_box.prop(settings, "maintain_connected_parts", text="Maintain Connected Parts")
-            selected_box.operator(
-                "cpc.reconnect_touching_endpoints",
-                text="Reconnect Touching Endpoints",
-                icon='AUTOMERGE_ON',
-            )
+            selected_box.label(text="Custom Bézier", icon='OUTLINER_OB_CURVE')
+            selected_box.label(text="Tab: Edit Points")
+            _draw_edit_anchor(selected_box, selected)
             return
 
         primitive_id = str(selected.get("cpc_primitive_id", "LINE"))
@@ -607,22 +762,23 @@ class CPC_PT_Main(Panel):
         arch_controller = architectural_components.controller_for(selected) if selected.get("cpc_arch_instance_id") else None
 
         selected_box = box.box()
-        title = role or primitive_name
         if arch_controller:
             group_parts = architectural_components.instance_parts(arch_controller)
             index = int(selected.get("cpc_arch_part_index", 0)) + 1
-            selected_box.label(text=f"Selected Part • {title} • {index}/{len(group_parts)}", icon='ORIENTATION_LOCAL')
+            name = str(arch_controller.get("cpc_arch_component_name", "") or primitive_name)
+            selected_box.label(text=name, icon='ORIENTATION_LOCAL')
+            if len(group_parts) > 1:
+                selected_box.label(text=f"{role or primitive_name} • {index}/{len(group_parts)}")
         else:
-            selected_box.label(text=f"Selected Part • {primitive_name}", icon='ORIENTATION_LOCAL')
-            _draw_arc_intent(selected_box, primitive_id)
+            selected_box.label(text=primitive_name, icon='ORIENTATION_LOCAL')
             _draw_primitive_params(selected_box, selected, primitive_id, prefix="cpc_param_")
 
         # One interaction surface for semantic viewport dimensions + units.
         row = selected_box.row(align=True)
         if viewport_overlay.dimension_edit_active():
-            row.operator("cpc.viewport_dimension_edit", text="Viewport Semantic Edit Active (E)", icon='CHECKMARK')
+            row.operator("cpc.viewport_dimension_edit", text="Exit Edit (E)", icon='CHECKMARK')
         else:
-            row.operator("cpc.viewport_dimension_edit", text="Edit Semantics in Viewport (E)", icon='EDITMODE_HLT')
+            row.operator("cpc.viewport_dimension_edit", text="Edit (E)", icon='EDITMODE_HLT')
         row.prop(settings, "viewport_unit_mode", text="")
         if settings.viewport_unit_mode == 'ARCH':
             row.prop(settings, "imperial_fraction_denominator", text="")
@@ -630,22 +786,11 @@ class CPC_PT_Main(Panel):
         # Universal CPC edit-anchor + rotation surface. The chosen endpoint stays
         # fixed for semantic dimensions and CPC Part Rotation; the opposite
         # endpoint-junction side follows.
-        row = selected_box.row(align=True)
-        row.label(text="Edit Anchor")
-        op = row.operator(
-            "cpc.set_edit_anchor",
-            text="Start ✓" if int(selected.get("cpc_anchor_index", 0)) == 0 else "Start",
-        )
-        op.anchor = 0
-        op = row.operator(
-            "cpc.set_edit_anchor",
-            text="End ✓" if int(selected.get("cpc_anchor_index", 0)) == 1 else "End",
-        )
-        op.anchor = 1
+        _draw_edit_anchor(selected_box, selected)
 
         gesture_row = selected_box.row(align=True)
-        gesture_row.operator("cpc.component_rotate", text="Rotate")
-        gesture_row.operator("cpc.component_resize", text="Size")
+        gesture_row.operator("cpc.component_rotate", text="Rotate (R)")
+        gesture_row.operator("cpc.component_resize", text="Size (S)")
         selected_box.prop(selected, "cpc_part_rotation", text="Rotation")
         snap = float(settings.rotation_snap_degrees)
         row = selected_box.row(align=True)
@@ -656,35 +801,15 @@ class CPC_PT_Main(Panel):
         op = row.operator("cpc.adjust_part_rotation", text=f"+{snap:g}°")
         op.action = 'POSITIVE'
 
-        anchor_name = "End" if int(selected.get("cpc_anchor_index", 0)) else "Start"
         connected_count = primitives.connected_moving_side_count(selected)
-        info = selected_box.row()
-        info.enabled = False
-        suffix = f" • {connected_count} on moving side" if connected_count else ""
-        info.label(text=f"{anchor_name} Edit Anchor fixed{suffix}")
+        if connected_count:
+            selected_box.label(text=f"{connected_count} connected on moving side", icon='LINKED')
 
-        # Packed geometry remains contextual; child geometry itself is not exposed
-        # as a second competing edit surface.
         if arch_controller:
             component_id = str(arch_controller.get("cpc_arch_component_id", ""))
-            component_name = str(arch_controller.get("cpc_arch_component_name", component_id))
-            group = str(arch_controller.get("cpc_component_group", "") or "")
-            if not group:
-                group = architectural_recipes.component_group(component_id)
-            group_label = "Constructed Shape" if group == "CONSTRUCTED" else "Architectural Component"
-            if _disclosure(selected_box, settings, "show_arch_component_parameters", f"Manual Edit • {component_name}"):
+            if _disclosure(selected_box, settings, "show_arch_component_parameters", "Parameters"):
                 packed = selected_box.box()
                 _draw_arch_params(packed, arch_controller, component_id, prefix="cpc_arch_")
-                note = packed.row()
-                note.enabled = False
-                note.label(text="Packed regeneration • selected Edit Anchor respected")
-
-        selected_box.prop(settings, "maintain_connected_parts", text="Maintain Connected Parts")
-        selected_box.operator(
-            "cpc.reconnect_touching_endpoints",
-            text="Reconnect Touching Endpoints",
-            icon='AUTOMERGE_ON',
-        )
 
     def _draw_build(self, layout, context, settings):
         box = layout.box()
@@ -693,10 +818,23 @@ class CPC_PT_Main(Panel):
         selected = _selected_cpc_part(context)
         if selected:
             self._draw_selected_part(box, context, settings, selected)
+            assembly = box.box()
+            assembly.label(text="Assembly", icon='MOD_MIRROR')
+            assembly.operator("cpc.component_assembly", text="Duplicate", icon='DUPLICATE').action = 'DUPLICATE'
+            row = assembly.row(align=True)
+            row.operator("cpc.component_assembly", text="Flip X").action = 'FLIP_X'
+            row.operator("cpc.component_assembly", text="Flip Y").action = 'FLIP_Y'
+            row = assembly.row(align=True)
+            row.operator("cpc.component_assembly", text="Mirror X").action = 'MIRROR_X'
+            row.operator("cpc.component_assembly", text="Mirror Y").action = 'MIRROR_Y'
+            assembly.prop(settings, "maintain_connected_parts", text="Keep Connections")
+            row = assembly.row(align=True)
+            row.operator("cpc.component_assembly", text="Detach").action = 'DETACH'
+            row.operator("cpc.reconnect_touching_endpoints", text="Reconnect", icon='AUTOMERGE_ON')
         else:
             info = box.row()
             info.enabled = False
-            info.label(text="Select a CPC construction part to edit it")
+            info.label(text="Select a component")
 
         editing_profile_id = str(getattr(settings, "editing_profile_id", "") or "").strip()
         if editing_profile_id:
@@ -711,44 +849,47 @@ class CPC_PT_Main(Panel):
 
         if editing_profile_id:
             row = box.row(align=True)
-            row.operator("cpc.commit_profile", text="Recommit Profile", icon='CHECKMARK')
+            row.operator("cpc.commit_profile", text="Recommit", icon='CHECKMARK')
             row.operator("cpc.cancel_profile_edit", text="Cancel", icon='CANCEL')
         else:
-            box.operator("cpc.commit_profile", text="Commit Profile", icon='CHECKMARK')
+            box.operator("cpc.commit_profile", text="Commit", icon='CHECKMARK')
             profile = settings.active_profile
             if profile and profile.get("cpc_recipe_json"):
-                box.operator("cpc.reopen_profile", text="Edit Active Profile", icon='OUTLINER_OB_CURVE')
+                box.operator("cpc.reopen_profile", text="Edit Profile", icon='OUTLINER_OB_CURVE')
 
-        if _disclosure(box, settings, "show_commit_advanced", "Commit / Utilities"):
+        if _disclosure(box, settings, "show_commit_advanced", "Utilities"):
             advanced = box.box()
             advanced.prop(settings, "preserve_bezier", text="Preserve Bézier")
             row = advanced.row(align=True)
             if settings.preserve_bezier:
-                row.prop(settings, "merge_tolerance", text="Merge Tolerance")
+                row.prop(settings, "merge_tolerance", text="Merge")
             else:
                 row.prop(settings, "sample_resolution", text="Resolution")
                 row.prop(settings, "merge_tolerance", text="Merge")
             row = advanced.row(align=True)
             row.operator("cpc.show_parts", text="Show Parts", icon='HIDE_OFF')
-            row.operator("cpc.use_selected_profile", text="Use Selected Profile", icon='EYEDROPPER')
-            advanced.operator(
-                "cpc.reconnect_touching_endpoints",
-                text="Reconnect Touching Endpoints",
-                icon='AUTOMERGE_ON',
-            )
+            row.operator("cpc.use_selected_profile", text="Use Selected", icon='EYEDROPPER')
+            if not selected:
+                advanced.operator("cpc.reconnect_touching_endpoints", text="Reconnect", icon='AUTOMERGE_ON')
 
     def _draw_user_profiles(self, layout, context, settings):
         box = layout.box()
-        box.label(text="User Profiles", icon='ASSET_MANAGER')
+        box.prop(settings,"library_kind",expand=True)
 
         source = context.object if context.object and context.object.type == 'CURVE' and not context.object.get("cpc_part") else settings.active_profile
-        if source:
+        if source and source.get("cpc_assembly_json") and settings.library_kind=="PROFILE":
+            source=None
+        if source and not source.get("cpc_assembly_json") and settings.library_kind=="ASSEMBLY":
+            source=None
+        if source and source.get("cpc_assembly_json"):
+            box.operator("cpc.save_assembly",text="Save Assembly",icon='ADD')
+        elif source:
             preset_type, reason = user_profiles.profile_type_for_save(source)
             status = box.row()
             status.enabled = False
-            label = "Save source: Editable CPC" if preset_type == 'PARAMETRIC' else "Save source: Static Curve"
+            label = "Save: Editable CPC" if preset_type == 'PARAMETRIC' else "Save: Static Curve"
             status.label(text=label, icon='MODIFIER' if preset_type == 'PARAMETRIC' else 'CURVE_DATA')
-        box.operator("cpc.save_user_profile", text="Save Profile Preset", icon='ADD')
+            box.operator("cpc.save_user_profile", text="Save Preset", icon='ADD')
 
         box.separator()
         category_row = box.row(align=True)
@@ -762,43 +903,46 @@ class CPC_PT_Main(Panel):
         if str(getattr(settings, "user_profile_search", "") or "").strip():
             global_hint = box.row()
             global_hint.enabled = False
-            global_hint.label(text="Global search • Category filter is temporarily ignored")
-
-        box.prop(settings, "user_profile_selected", text="Preset")
-        try:
-            box.template_icon_view(settings, "user_profile_selected", show_labels=True, scale=5.0, scale_popup=5.0)
-        except TypeError:
-            box.template_icon_view(settings, "user_profile_selected", show_labels=True)
-
-        count = box.row()
-        count.enabled = False
-        count.label(text=f"{user_profiles.visible_count()} of {user_profiles.total_count()} profiles")
+            global_hint.label(text="Search: all categories")
 
         metadata = user_profiles.selected_metadata(settings)
+        title = box.row()
+        title.scale_y = 1.4
+        title.enabled = bool(metadata)
+        title.operator_context = 'INVOKE_DEFAULT'
+        title.operator("cpc.preset_names", text=(metadata["name"]+"    ▾") if metadata else "No matching presets")
         if metadata:
-            info = box.row()
-            info.enabled = False
-            if metadata.get("profile_type") == 'PARAMETRIC':
-                info.label(text="Editable CPC preset • recipe + geometry", icon='MODIFIER')
-            else:
-                info.label(text="Static Curve preset • geometry preserved", icon='CURVE_DATA')
+            from . import dimension_tools
+            # Allocate the larger share of the visible card to the clickable
+            # thumbnail. Keep the gallery tile size independent of the sidebar.
+            available = context.region.width / viewport_overlay._ui_scale(context)
+            size = _library_icon_scale(available)
+            preview = box.split(factor=.60, align=False)
+            icon = preview.column().row(align=True)
+            icon.alignment = 'CENTER'
+            icon.template_icon_view(settings, "user_profile_selected", show_labels=True,
+                                    scale=size, scale_popup=8.0)
+            dims = metadata.get("dimensions")
+            if dims:
+                info = preview.column(align=True)
+                width, height = dimension_tools.library_size(context, dims)
+                lines = ("W  " + width, "H  " + height, *dims["details"])
+                line_height, inset = _library_detail_layout(size, len(lines))
+                # An empty label has a predictable height in Blender UI units.
+                if inset > .01:
+                    pad = info.row()
+                    pad.scale_y = inset
+                    pad.label(text="")
+                for text in lines:
+                    row = info.row()
+                    row.scale_y = line_height
+                    row.label(text=text)
 
-            classification = box.row()
-            classification.enabled = False
-            category = metadata.get("category") or user_profiles.CATEGORY_UNCATEGORIZED_LABEL
-            tags = metadata.get("tags", []) or []
-            suffix = f" • {', '.join(tags[:3])}" if tags else ""
-            classification.label(text=f"{category}{suffix}", icon='BOOKMARKS')
-
-            if metadata.get("revision",1)>1 or metadata.get("derived_from"):
-                revision = box.row()
-                revision.enabled = False
-                revision.label(text=f"Revision {metadata.get('revision',1)}"+(" • Derived preset" if metadata.get("derived_from") else ""))
-            source_bits = [value for value in (metadata.get("source_collection"), metadata.get("source_reference")) if value]
-            if source_bits:
-                source_row = box.row()
-                source_row.enabled = False
-                source_row.label(text="Source: " + " • ".join(source_bits), icon='INFO')
+        count = box.row(align=True)
+        count.label(text=f"{user_profiles.visible_count()} of {user_profiles.total_count()} presets")
+        if metadata:
+            icon = {"PARAMETRIC":"CHECKMARK", "ASSEMBLY":"GROUP"}.get(metadata["profile_type"], "CURVE_DATA")
+            count.label(text="", icon=icon)
 
         row = box.row(align=True)
         row.operator("cpc.load_user_profile", text="Load", icon='IMPORT')
@@ -806,38 +950,30 @@ class CPC_PT_Main(Panel):
         row.operator("cpc.refresh_user_profiles", text="Refresh", icon='FILE_REFRESH')
         row.operator("cpc.delete_user_profile", text="Delete", icon='TRASH')
 
-        if _disclosure(box, settings, "show_user_profile_advanced", "Library Location"):
-            advanced = box.box()
-            advanced.prop(settings, "user_profile_library_path", text="Folder")
-            hint = advanced.row()
-            hint.enabled = False
-            hint.label(text="Blank: default extension storage")
-
     def _draw_sweep(self, layout, context, settings):
         box=layout.box()
-        box.label(text="Native Sweep",icon='MOD_CURVE')
-        box.prop(settings,"active_profile",text="Profile")
+        from . import edge_sets
+        box.prop(settings,"active_profile",text="Profile / Assembly")
+        edge_sets.draw(box,context)
         profile=settings.active_profile
-        if profile:
-            count=len(geometry.profile_users(profile))
-            box.label(text=f"Shared profile • {count} bevel user(s)",icon='LINKED')
         obj=context.object
         current=geometry.sweep_profile(obj)
         if current:
             info=box.box()
-            info.label(text=f"Selected Sweep • {obj.name}",icon='CURVE_DATA')
-            info.label(text=f"Profile: {current.name} • {obj.data.dimensions}")
+            info.label(text=obj.name,icon='CURVE_DATA')
+            info.label(text=f"{current.name} • {obj.data.dimensions}")
             if current!=profile:
-                info.operator("cpc.use_sweep_profile",icon='EYEDROPPER')
-            info.operator("cpc.make_sweep_profile_independent",icon='DUPLICATE')
-            info.operator("cpc.reverse_sweep_path",icon='ARROW_LEFTRIGHT')
+                info.operator("cpc.use_sweep_profile",text="Use as Active",icon='EYEDROPPER')
+            info.operator("cpc.make_sweep_profile_independent",text="Make Independent",icon='DUPLICATE')
+            info.operator("cpc.reverse_sweep_path",text="Reverse Path",icon='ARROW_LEFTRIGHT')
         adjust=box.box()
         target=current or profile
-        adjust.label(text="Selected Sweep Profile Transform" if current else "Active Profile Transform",icon='ORIENTATION_LOCAL')
+        adjust.label(text="Sweep Profile Transform" if current else "Profile Transform",icon='ORIENTATION_LOCAL')
         adjust.enabled=bool(target)
         if target:
-            adjust.label(text=f"{target.name} • {len(geometry.profile_users(target))} bevel user(s)")
-            adjust.label(text="Changes affect all users of this profile")
+            users = len(geometry.profile_users(target))
+            if users > 1:
+                adjust.label(text=f"Shared edits • {users} sweeps", icon='LINKED')
             row=adjust.row(align=True)
             row.operator("cpc.flip_active_profile_x",text="Flip X").selected_sweep=bool(current)
             row.operator("cpc.flip_active_profile_y",text="Flip Y").selected_sweep=bool(current)
@@ -848,24 +984,25 @@ class CPC_PT_Main(Panel):
             adjust.prop(target,"cpc_placement_scale",text="Uniform Scale")
             adjust.prop(target,"cpc_placement_rotation",text="Rotation")
         else:
-            adjust.label(text="Choose a profile or select a CPC sweep")
+            adjust.label(text="Select a profile or sweep")
         resolution=box.box()
-        resolution.label(text="Cross-section Resolution")
+        resolution.label(text="Profile Resolution")
         if target and any(s.type=='BEZIER' for s in target.data.splines):
             resolution.prop(target,"cpc_cross_section_resolution")
             resolution.prop(target,"cpc_cross_section_render_resolution")
-            resolution.label(text="Shared by every sweep using this profile")
         elif target:
-            resolution.label(text="Sampled profile: fixed vertex count")
+            resolution.label(text="Sampled: fixed vertices")
         else:
-            resolution.label(text="Select a Bézier profile or sweep")
+            resolution.label(text="Select a Bézier profile")
         path=box.box()
-        path.label(text="Path Settings")
+        path.label(text="Path")
         if current:
-            path.operator("cpc.read_sweep_settings",text="Read Selected Settings",icon='IMPORT')
+            path.operator("cpc.read_sweep_settings",text="Read Settings",icon='IMPORT')
         path.prop(settings,"sweep_path_mode",text="Mode")
         path.prop(settings,"fill_caps",text="Fill Caps")
-        if settings.sweep_path_mode!='2D':
+        if settings.fill_caps and target and target.get("cpc_assembly_json"):
+            path.label(text="Check touching or nested caps",icon='ERROR')
+        if settings.sweep_path_mode!='2D': 
             path.prop(settings,"twist_mode",text="Twist")
         path.prop(settings,"path_resolution",text="Resolution")
         row=path.row(align=True)
@@ -874,24 +1011,26 @@ class CPC_PT_Main(Panel):
         sub.enabled=settings.smooth_by_angle
         sub.prop(settings,"smooth_angle",text="")
         if current:
-            path.operator("cpc.apply_sweep_settings",icon='CHECKMARK')
-        path.label(text="Settings apply on creation or explicit Apply")
+            path.operator("cpc.apply_sweep_settings",text="Apply Settings",icon='CHECKMARK')
         actions=box.column(align=True)
-        if obj and obj.type=='MESH' and obj.mode=='EDIT':
-            actions.operator("cpc.sweep_selected_edges",icon='OUTLINER_OB_CURVE')
-        elif geometry.is_sweep_target(obj):
+        if obj and obj.type=='MESH':
+            return
+        if geometry.is_sweep_target(obj):
             actions.operator("cpc.apply_profile_to_curve",icon='MOD_CURVE')
             if current:
                 actions.operator("cpc.convert_sweep_to_mesh",icon='OUTLINER_OB_MESH')
         else:
-            actions.label(text="Select mesh edges or a separate path curve")
+            actions.label(text="Select edges or a path curve")
 
     def _draw_optimizer(self,layout,context,settings):
         box=layout.box()
-        box.label(text="Optimize Profile",icon='MOD_DECIM')
+        box.label(text="Optimize",icon='MOD_DECIM')
         target=profile_optimizer.selected_profile(context)
         if not target:
-            box.label(text="Select a committed profile or CPC sweep")
+            box.label(text="Select a profile or sweep")
+            return
+        if target.get("cpc_assembly_json"):
+            box.label(text="Assembly optimization unavailable")
             return
         if target.get("cpc_optimized"):
             source=target.cpc_optimize_source
@@ -900,17 +1039,16 @@ class CPC_PT_Main(Panel):
             box.label(text=f"Vertices: {sum(len(s.points) for s in target.data.splines)}")
             row=box.row()
             row.enabled=bool(source)
-            row.operator("cpc.optimize_profile",text="Rebuild Optimized Copy",icon='FILE_REFRESH')
+            row.operator("cpc.optimize_profile",text="Rebuild Copy",icon='FILE_REFRESH')
         elif target.type=='CURVE' and all(s.type=='BEZIER' for s in target.data.splines) and target.data.splines:
             box.label(text="Source: "+target.name)
-            box.operator("cpc.optimize_profile",text="Create Optimized Copy",icon='DUPLICATE')
+            box.operator("cpc.optimize_profile",text="Create Copy",icon='DUPLICATE')
         else:
             box.label(text="Requires a committed Bézier source")
-        box.label(text="Original geometry and links stay intact")
-        box.label(text="Generated UVs: validate on the copy",icon='INFO')
+        box.label(text="Original unchanged • check copy UVs",icon='INFO')
 
 
-_CLASSES = (CPC_OT_SelectPaletteComponent, CPC_OT_ManualEditComponent, CPC_PT_Main)
+_CLASSES = (CPC_OT_SelectPaletteComponent, CPC_OT_ManualEditComponent, CPC_OT_PresetNames, CPC_PT_Main)
 
 
 def register():
@@ -920,6 +1058,8 @@ def register():
 
 
 def unregister():
+    while _picker_handles:
+        bpy.types.SpaceView3D.draw_handler_remove(_picker_handles.pop(), "WINDOW")
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)
     component_palette.unregister()

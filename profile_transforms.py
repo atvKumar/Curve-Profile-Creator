@@ -288,6 +288,19 @@ def profile_to_world_matrix(component_profile, placement_frame) -> Matrix:
     return _matrix4(placement_frame) @ _matrix4(component_profile)
 
 
+def _clean_recipe_basis(matrix):
+    """Remove tiny scale drift only from an otherwise rigid component basis."""
+    basis = matrix.to_3x3()
+    if any(abs(axis.length - 1.0) > 2.0e-5 for axis in basis.col):
+        return matrix
+    if any(abs(basis.col[i].dot(basis.col[j])) > 1.0e-6
+           for i, j in ((0, 1), (1, 2), (2, 0))):
+        return matrix
+    result = basis.normalized().to_4x4()
+    result.translation = matrix.translation
+    return result
+
+
 def normalize_recipe_records(records: Iterable[Mapping], profile_frame) -> list[dict]:
     """Deep-copy recipe records and replace temporary world matrices with profile-space matrices."""
     frame = _matrix4(profile_frame)
@@ -297,7 +310,7 @@ def normalize_recipe_records(records: Iterable[Mapping], profile_frame) -> list[
         matrix_data = record.pop("matrix_world", None)
         if matrix_data is not None:
             world = matrix_from_data(matrix_data)
-            record["matrix_profile"] = matrix_to_data(world_to_profile_matrix(world, frame))
+            record["matrix_profile"] = matrix_to_data(_clean_recipe_basis(world_to_profile_matrix(world, frame)))
         normalized.append(record)
     return normalized
 
@@ -309,7 +322,7 @@ def recipe_record_world_matrix(record: Mapping, placement_frame) -> Matrix | Non
         return None
     if placement_frame is None:
         raise ProfileTransformError("Normalized recipe matrix requires a placement frame")
-    return profile_to_world_matrix(matrix_from_data(matrix_data), placement_frame)
+    return profile_to_world_matrix(_clean_recipe_basis(matrix_from_data(matrix_data)), placement_frame)
 
 
 def matrix_max_abs_error(a, b) -> float:

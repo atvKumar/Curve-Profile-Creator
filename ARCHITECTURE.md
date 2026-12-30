@@ -181,13 +181,15 @@ The active library may contain:
 {
   "format": "CPC_LIBRARY",
   "format_version": 1,
-  "categories": ["Cornice / Crown", "Custom Profiles"]
+  "categories": ["Cornice & Ceiling", "Custom Profiles"]
 }
 ```
 
 `cpc_library.json` stores only the ordered user-managed category vocabulary. It is not a preset database.
 
 In 0.4.4 CPC initializes the registry when an active library is missing one. Categories discovered in copied-in presets remain visible even when absent from the registry.
+
+0.5.2 updates the starter vocabulary to seven application-based categories. Old starter names are compatibility aliases resolved without writing existing preset or registry files on refresh; the old category text remains searchable as a tag. Existing custom categories and registry subsets are preserved. Explicit metadata saves write the canonical names.
 
 Each `.cpcprofile` remains authoritative for its own:
 

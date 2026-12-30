@@ -15,7 +15,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
 from bpy_extras import view3d_utils
 
-from . import interaction_units, library, viewport_semantics, architectural_components, semantic_paths, placement_parameters
+from . import interaction_units, library, viewport_semantics, architectural_components, semantic_paths, placement_parameters, dimension_tools, dimension_layout
 
 
 _HANDLER_3D = None
@@ -37,6 +37,7 @@ class ViewportInteractionState:
     area_ptr: int = 0
     region_ptr: int = 0
     object_ptr: int = 0
+    axis_refs: tuple = ()
     snap_kind: str = ""
     snap_label: str = ""
     snap_world: tuple | None = None
@@ -44,6 +45,7 @@ class ViewportInteractionState:
     lines: list = field(default_factory=list)
     preview_chains: list = field(default_factory=list)
     preview_endpoints: list = field(default_factory=list)
+    preview_handles: list = field(default_factory=list)
     anchor_index: int = 0
 
 
@@ -51,6 +53,8 @@ _STATE = ViewportInteractionState()
 _UNSET = object()
 _DIM_HIT_RECTS = {}
 _HUD_RECTS = {}
+_MEASURE_CALL_OUTS = {}
+_MEASURE_GUIDES = {}
 
 
 # Restrained functional colors distinguish hover/active state without
@@ -75,7 +79,7 @@ def _settings(context):
 def enabled(context):
     settings = _settings(context)
     return bool(settings and (getattr(settings, "viewport_guides", True) or
-                             (_STATE.owner == "DRAW_PROFILE" and _modal_active_here(context))))
+                             ((_STATE.owner in {"DRAW_PROFILE","INSERT_CURVE_POINT","BEZIER_HANDLES"} or _STATE.mode=="COMPONENT_EDIT") and _modal_active_here(context))))
 
 
 def format_length(context, value):
@@ -106,6 +110,7 @@ def tag_redraw_all(context=None):
 
 def begin_modal(owner, *, title="", mode="PLACE", mouse_region=(0.0, 0.0), area_ptr=0, region_ptr=0):
     ensure_handlers()
+    _STATE.axis_refs=()
     _STATE.active = True
     _STATE.owner = str(owner or "")
     _STATE.title = str(title or "")
@@ -126,6 +131,7 @@ def begin_modal(owner, *, title="", mode="PLACE", mouse_region=(0.0, 0.0), area_
     _STATE.lines = []
     _STATE.preview_chains = []
     _STATE.preview_endpoints = []
+    _STATE.preview_handles = []
     _STATE.anchor_index = 0
     tag_redraw_all()
 
@@ -157,6 +163,7 @@ def begin_dimension_edit(owner, obj, context, *, mouse_region=(0.0, 0.0), area_p
     _STATE.lines = []
     _STATE.preview_chains = []
     _STATE.preview_endpoints = []
+    _STATE.preview_handles = []
     _STATE.anchor_index = 0
     tag_redraw_all(context)
 
@@ -179,6 +186,7 @@ def update_modal(
     lines=None,
     preview_chains=None,
     preview_endpoints=None,
+    preview_handles=None,
     anchor_index=None,
 ):
     if owner is not None:
@@ -213,6 +221,8 @@ def update_modal(
         _STATE.preview_chains = [tuple(tuple(p) for p in chain) for chain in preview_chains]
     if preview_endpoints is not None:
         _STATE.preview_endpoints = [tuple(p) for p in preview_endpoints]
+    if preview_handles is not None:
+        _STATE.preview_handles = [tuple(tuple(p) for p in group) for group in preview_handles]
     if anchor_index is not None:
         _STATE.anchor_index = int(anchor_index)
     _STATE.active = True
@@ -234,6 +244,7 @@ def update_dimension_edit(*, mouse_region=None, hover_field=None, active_field=N
 def clear_modal(owner=None):
     if owner and _STATE.owner and str(owner) != _STATE.owner:
         return
+    _STATE.axis_refs=()
     _STATE.active = False
     _STATE.owner = ""
     _STATE.title = ""
@@ -253,9 +264,12 @@ def clear_modal(owner=None):
     _STATE.lines = []
     _STATE.preview_chains = []
     _STATE.preview_endpoints = []
+    _STATE.preview_handles = []
     _STATE.anchor_index = 0
     _DIM_HIT_RECTS.clear()
     _HUD_RECTS.clear()
+    _MEASURE_CALL_OUTS.clear()
+    _MEASURE_GUIDES.clear()
     tag_redraw_all()
 
 
@@ -318,14 +332,15 @@ def _part_title(obj):
     role = str(obj.get("cpc_role", "") or "").replace('_', ' ').title()
     arch_name = str(obj.get("cpc_arch_component_name", "") or "")
     if arch_name:
+        if primitive_id == "SEMANTIC_PATH" or (role or primitive_name).casefold() == arch_name.casefold():
+            return arch_name
         return f"{arch_name} • {role or primitive_name}"
     return primitive_name
 
 
 def _part_meta_line(obj):
     anchor_index = int(obj.get("cpc_anchor_index", 0))
-    rotation = math.degrees(float(getattr(obj, "cpc_part_rotation", 0.0)))
-    return f"{'End' if anchor_index else 'Start'} Edit Anchor • Rotation {rotation:.1f}°"
+    return f"Anchor: {'End' if anchor_index else 'Start'}"
 
 
 def _semantic_title(obj):
@@ -336,7 +351,7 @@ def _semantic_title(obj):
 
 def _semantic_meta_line(obj):
     if viewport_semantics.target_kind(obj) == "PROFILE":
-        return "Committed Profile Placement"
+        return "Profile Transform"
     return _part_meta_line(obj)
 
 
@@ -410,6 +425,7 @@ def _draw_3d():
             selected
             and viewport_semantics.target_kind(selected) == "COMPONENT"
             and (not modal_here or _STATE.mode == "DIMENSION_EDIT")
+            and not (getattr(_settings(context),"measure_dimensions",False) and not modal_here)
         )
         if show_selected:
             start = library.object_endpoint_world(selected, 0)
@@ -430,6 +446,8 @@ def _draw_3d():
             coords = [point for chain in _STATE.preview_chains
                       for a, b in zip(chain, chain[1:]) for point in (a, b)]
             _draw_lines(coords, _COLOR_PREVIEW, 3.0)
+            handle_lines = [p for left,co,right in _STATE.preview_handles for p in (left,co,co,right)]
+            _draw_lines(handle_lines, _COLOR_SECONDARY, 1.5)
     except Exception as exc:
         print(f"[Curve Profile Creator] viewport 3D overlay warning: {exc}")
     finally:
@@ -536,6 +554,15 @@ def _draw_screen_markers(context, selected, modal_here):
             _marker(context, ends[1-anchor], "ENDPOINT", _COLOR_SECONDARY, 5.0)
             if _STATE.snap_world is None:
                 _marker(context, ends[anchor], "CURSOR", _COLOR_PREVIEW, 9.0)
+        elif len(ends) == 1 and _STATE.snap_world is None:
+            _marker(context, ends[0], "CURSOR", _COLOR_PREVIEW, 7.0)
+        two_handles = _STATE.owner == "BEZIER_HANDLES" or _STATE.mode == "Edit Handles"
+        for i,(left,co,right) in enumerate(_STATE.preview_handles):
+            _marker(context, co, "ENDPOINT", _COLOR_PREVIEW, 5.0)
+            if not two_handles or i==1:
+                _marker(context, left, "ANCHOR", _COLOR_SECONDARY, 5.0)
+            if not two_handles or i==0:
+                _marker(context, right, "ANCHOR", _COLOR_SECONDARY, 5.0)
         if _STATE.snap_world is not None:
             _marker(context, _STATE.snap_world, _STATE.snap_kind, _COLOR_SNAP, 8.0)
     elif selected and viewport_semantics.target_kind(selected) == "COMPONENT":
@@ -645,17 +672,20 @@ def _draw_selected_semantic_hud(context, obj):
         rows.append((prefix+value_text,color,
                      field.field_id if edit_active and field.editable else "",prefix))
     if edit_active:
-        rows.append(("Drag value • Click to type • Esc exit",_COLOR_MUTED,"",""))
-        rows.append(("Shift fine • Ctrl snap",_COLOR_MUTED,"",""))
+        from .component_handles import KINDS, CYMA, ROUND, NOSE
+        kind=obj.get("cpc_arch_component_id")
+        if kind in KINDS:
+            label="Curve Options" if kind in CYMA|ROUND|{NOSE,'SCOTIA_PROFILE'} else "Edit Handles"
+            rows.append((label+"  ›",_COLOR_HOVER,"component_handles",""))
+        rows.append(("Drag • Click to type • Esc",_COLOR_MUTED,"",""))
+        rows.append(("Shift Fine • Ctrl Snap",_COLOR_MUTED,"",""))
         if viewport_semantics.target_kind(obj) == "COMPONENT":
             controller=architectural_components.controller_for(obj)
             if controller and controller.get("cpc_arch_component_id") in semantic_paths.EXTENSION_IDS:
-                rows.append(("U/I toggle • F/J fillets • Q equal",_COLOR_MUTED,"",""))
-                rows.append(("G/B direction • repeat F/J for core",_COLOR_MUTED,"",""))
+                rows.append(("U/I Ends • Q Equal • Tab Anchor",_COLOR_MUTED,"",""))
+                rows.append(("G/B Direction • F/J Cycle",_COLOR_MUTED,"",""))
                 if controller.get("cpc_arch_component_id") in {"QUIRK_BEAD","STEP_PROFILE"}:
-                    rows.append(("Shift+Q equal steps/quirks • Tab anchor",_COLOR_MUTED,"",""))
-                else:
-                    rows.append(("Tab anchor • Esc exit",_COLOR_MUTED,"",""))
+                    rows.append(("Shift+Q Equal Steps/Quirks",_COLOR_MUTED,"",""))
             elif controller and controller.get("cpc_arch_component_id")=="QUIRK_BEAD":
                 equal=bool(getattr(controller,"cpc_arch_equal_quirks",False))
                 rows.append(("W/D bead • F/J both quirks" if equal else "W/D bead • F/J start • H/T end",_COLOR_MUTED,"",""))
@@ -663,7 +693,7 @@ def _draw_selected_semantic_hud(context, obj):
             elif any(f.field_id == "scotia_p1_x" for f in fields):
                 rows.append(("W/H size • D/F P1 • J/K P2 • L/T tension",_COLOR_MUTED,"",""))
             else:
-                rows.append(("L/W/H/D/F/J • Tab anchor",_COLOR_MUTED,"",""))
+                rows.append(("Tab Anchor • L/W/H/D/F/J",_COLOR_MUTED,"",""))
         # Reserve the status row even with an empty message. Removing it
         # on hover used to move every dimension under a stationary pointer.
         color = _COLOR_ERROR if _STATE.message.startswith("Error") else _COLOR_MUTED
@@ -671,9 +701,243 @@ def _draw_selected_semantic_hud(context, obj):
     _draw_hud_rows(context,rows,stable_width=True)
 
 
+def _draw_measurements(context):
+    """Stable exterior label for one curve; docked summary for selection."""
+    key=_view_key(context)
+    ui=_ui_scale(context)
+    left,right,margin=_hud_available(context)
+    region=context.region
+    headers=[(r.x,r.y,r.width,r.height) for r in context.area.regions
+             if r.type in {'HEADER','TOOL_HEADER','ASSET_SHELF_HEADER'} and r.height>1]
+    top=dimension_layout.header_safe_top((region.x,region.y,region.width,region.height),
+                                        headers,margin,64*ui)
+    view=(left,margin,right,top)
+    available_width=right-left
+    available_height=view[3]-view[1]
+    if available_width<70*ui or available_height<50*ui:return
+    _DIM_HIT_RECTS[key]={}
+    _HUD_RECTS.pop(key,None)
+    font=0
+    pad=7*ui
+
+    def prepare(labels,*,docked=False):
+        """Keep the total and selected count visible on short viewports."""
+        strings=list(labels)
+        if docked:
+            max_lines=max(2,int((available_height-2*pad-3*ui)/(18*ui)))
+            if len(strings)>max_lines:
+                omitted=len(strings)-max_lines+1
+                strings=strings[:max_lines-1]+[f"… {omitted} more rows"]
+        sizes=[(14 if i==0 else 12)*ui for i in range(len(strings))]
+        line_heights=[size*1.5 for size in sizes]
+        max_text=max(40*ui,min(available_width-2*pad,460*ui if docked else available_width))
+        if docked:
+            # Middle ellipsis preserves the numeric length at the right
+            # even when Blender object/component names are long.
+            for i,(text,size) in enumerate(zip(strings,sizes)):
+                blf.size(font,size)
+                if blf.dimensions(font,text)[0]<=max_text:continue
+                lo=(len(text)+1)//2;hi=lo
+                while lo>0 or hi<len(text):
+                    if lo>0:lo-=1
+                    if hi<len(text):hi+=1
+                    short=text[:lo]+"…"+text[hi:]
+                    if blf.dimensions(font,short)[0]<=max_text:
+                        strings[i]=short;break
+                else:strings[i]="…"
+        widths=[]
+        for text,size in zip(strings,sizes):
+            blf.size(font,size);widths.append(blf.dimensions(font,text)[0])
+        return strings,sizes,line_heights,max(widths)+2*pad,sum(line_heights)+2*pad
+
+    def draw_card(prepared,box,plan=None):
+        strings,sizes,line_heights,_,_=prepared
+        x,y,X,Y=box
+        color=_COLOR_PREVIEW
+        if plan is not None:
+            _pixel_polyline([plan.anchor,plan.leader_end],color,1.5)
+            ax,ay=plan.anchor
+            _rectangle(ax-2*ui,ay-2*ui,ax+2*ui,ay+2*ui,color)
+        _rectangle(x,y,X,Y,_COLOR_PANEL)
+        _rectangle(x,Y-1.5*ui,X,Y,color)
+        yy=Y-pad
+        for i,(text,size,line_h) in enumerate(zip(strings,sizes,line_heights)):
+            blf.size(font,size)
+            blf.color(font,*(_COLOR_TEXT if i==0 else _COLOR_MUTED))
+            blf.position(font,x+pad,yy-size,0);blf.draw(font,text)
+            yy-=line_h
+
+    def dock(labels):
+        prepared=prepare(labels,docked=True)
+        width,height=prepared[-2:]
+        if width>available_width or height>available_height:
+            _draw_hud_rows(context,[(text,_COLOR_TEXT if i==0 else _COLOR_MUTED,"","")
+                                     for i,text in enumerate(labels)])
+            return
+        draw_card(prepared,(right-width,view[3]-height,right,view[3]))
+
+    _font_setup(font,14*ui)
+    try:
+        selected_objects=dimension_tools.selected_targets(context)
+        if len(selected_objects)>1:
+            _MEASURE_CALL_OUTS.pop(key,None)
+            _MEASURE_GUIDES.pop(key,None)
+            summary=dimension_tools.selection_summary(context,selected_objects)
+            dock(dimension_tools.selection_rows(context,summary))
+            return
+        obj=dimension_tools.target(context)
+        if not obj:
+            _MEASURE_CALL_OUTS.pop(key,None)
+            _MEASURE_GUIDES.pop(key,None)
+            dock(["Dimensions","Select a Bézier or Poly curve"]);return
+        try:d=dimension_tools.measure_curve(obj)
+        except ValueError as exc:
+            _MEASURE_CALL_OUTS.pop(key,None)
+            _MEASURE_GUIDES.pop(key,None)
+            dock(["Dimensions",str(exc)]);return
+        identity=(context.scene.as_pointer(),obj.as_pointer())
+        old=_MEASURE_CALL_OUTS.get(key)
+        previous=old[1] if old and old[0]==identity else None
+        was_docked=bool(old and old[0]==identity and old[2])
+        parts=dimension_tools.connected_parts(context,obj)
+        labels=dimension_tools.annotation_rows(context,obj,d,parts,include_optional=False)
+
+        def fallback():
+            _MEASURE_CALL_OUTS[key]=(identity,None,True)
+            dock(labels)
+
+        project=lambda p:view3d_utils.location_3d_to_region_2d(
+            context.region,context.space_data.region_3d,p,default=None)
+        def projected_paths(part):
+            result=[]
+            for path in dimension_tools.world_paths(part):
+                chunk=[]
+                for p in path:
+                    pos=project(p)
+                    if pos is None or not all(math.isfinite(x) for x in pos):
+                        if chunk:result.append(chunk);chunk=[]
+                    else:chunk.append(tuple(pos))
+                if chunk:result.append(chunk)
+            return result
+        selected=projected_paths(obj)
+        paths=list(selected)
+        for part in parts:
+            if part!=obj:paths.extend(projected_paths(part))
+        # Place optional drafting guides before the length card. Reserve
+        # their text bounds so the sticky callout cannot cover them.
+        reserved=[]
+        previous_guides=_MEASURE_GUIDES.get(key)
+        previous_guides=previous_guides[1] if previous_guides and previous_guides[0]==identity else {}
+        guides={}
+        settings=context.scene.cpc_settings
+        def text_size(text):
+            blf.size(font,12*ui)
+            return (blf.dimensions(font,text)[0]+4*ui,16*ui)
+        def guide_text(box,text,color):
+            blf.size(font,12*ui)
+            blf.color(font,*color)
+            blf.position(font,box[0]+2*ui,box[1]+3*ui,0)
+            blf.draw(font,text)
+            reserved.append(box)
+        def stroke(path,color,width=1.2):
+            # Clip witness strokes to the header-safe viewing rectangle.
+            # Batch the entire polyline rather than creating a GPU batch
+            # for each individual angular sample.
+            coords=[]
+            for a,b in zip(path,path[1:]):
+                clipped=dimension_layout._clip_interval(a,b,view)
+                if clipped is None:continue
+                lo,hi=clipped
+                u=(a[0]+(b[0]-a[0])*lo,a[1]+(b[1]-a[1])*lo)
+                v=(a[0]+(b[0]-a[0])*hi,a[1]+(b[1]-a[1])*hi)
+                coords.extend(((u[0],u[1],0.),(v[0],v[1],0.)))
+            if coords:_draw_lines(coords,color,width)
+        if settings.measure_show_junctions:
+            for i,g in enumerate(dimension_tools.junction_display_geometry(context,obj,parts)):
+                pp=project(g.point)
+                # Projection of actual incoming/outgoing tangent directions.
+                extent=max(d.width,d.height,d.thickness,1e-6)*.1
+                pa=project(g.point+extent*g.incoming)
+                pb=project(g.point+extent*g.outgoing)
+                text=f"{g.degrees:.2f}°"
+                angle=None
+                if pp is not None and pa is not None and pb is not None:
+                    old_angle=previous_guides.get(("angle",i,g.convention))
+                    angle=dimension_layout.place_angle(tuple(pp),tuple(pa-pp),tuple(pb-pp),
+                        text_size(text),view,paths,scale=ui,reserved=reserved,
+                        preferred_radius=old_angle.radius if old_angle else None)
+                if angle is None:
+                    labels.append(dimension_tools.junction_display_label(context,g)+"  "+text);continue
+                guides[("angle",i,g.convention)]=angle
+                color=_COLOR_PRIMARY
+                for ray in angle.rays:stroke(ray,color,1.)
+                stroke(angle.arc,color,1.5)
+                guide_text(angle.box,text,color)
+        if settings.measure_show_size:
+            lo,hi=d.low,d.high
+            middle=project((lo+hi)*.5)
+            def edge(a,b,hint):
+                a,b=project(Vector(a)),project(Vector(b))
+                if a is None or b is None:return None,None,hint
+                if middle is not None:
+                    delta=(a+b)*.5-middle
+                    if delta.length>1e-6:hint=tuple(delta)
+                return tuple(a),tuple(b),hint
+            # World X/Y bounds regardless of the component's rotation.
+            width_edges=[
+                edge((lo.x,hi.y,lo.z),(hi.x,hi.y,lo.z),(0,1)),
+                edge((lo.x,lo.y,lo.z),(hi.x,lo.y,lo.z),(0,-1))]
+            height_edges=[
+                edge((hi.x,lo.y,lo.z),(hi.x,hi.y,lo.z),(1,0)),
+                edge((lo.x,lo.y,lo.z),(lo.x,hi.y,lo.z),(-1,0))]
+            for name,value,edges in (("W",d.width,width_edges),("H",d.height,height_edges)):
+                if value<1e-12:continue
+                text=f"{name} {dimension_tools.format_context(context,value)}"
+                ruler=dimension_layout.place_ruler(edges,text_size(text),view,paths,scale=ui,
+                        reserved=reserved,previous=previous_guides.get(name))
+                if ruler is None:labels.append(text);continue
+                guides[name]=ruler
+                for witness in ruler.witness:stroke(witness,_COLOR_SECONDARY,1.)
+                stroke(ruler.line,_COLOR_SECONDARY,1.35)
+                for tick in ruler.ticks:stroke(tick,_COLOR_SECONDARY,1.5)
+                guide_text(ruler.box,text,_COLOR_SECONDARY)
+            if d.thickness>max(1e-9,max(d.width,d.height)*1e-6):
+                labels.append("Z "+dimension_tools.format_context(context,d.thickness))
+        _MEASURE_GUIDES[key]=(identity,guides)
+        if len(_MEASURE_GUIDES)>32:
+            for stale in list(_MEASURE_GUIDES)[:-32]:_MEASURE_GUIDES.pop(stale,None)
+        frame=dimension_layout.anchor_on_paths(selected,view)
+        if frame is None:fallback();return
+        anchor,tangent=frame
+        preferred=None
+        if d.arc:
+            center=project(d.arc.center)
+            if center is not None:preferred=(anchor[0]-center.x,anchor[1]-center.y)
+        prepared=prepare(labels)
+        width,height=prepared[-2:]
+        # A docked label needs additional clearance before returning to
+        # an inline placement. This prevents flashing at tight zoom limits.
+        plan=dimension_layout.place_callout(anchor,tangent,paths,(width,height),view,
+                    preferred=preferred,reserved=reserved,clearance=(11 if was_docked else 6)*ui,previous=previous)
+        if plan is None or plan.crossings:
+            fallback();return
+        _MEASURE_CALL_OUTS[key]=(identity,plan,False)
+        if len(_MEASURE_CALL_OUTS)>32:
+            for stale in list(_MEASURE_CALL_OUTS)[:-32]:_MEASURE_CALL_OUTS.pop(stale,None)
+        draw_card(prepared,plan.box,plan)
+    finally:
+        _font_teardown(font)
+
+
 def _draw_2d():
     context = bpy.context
-    if not enabled(context):
+    measure=bool(getattr(_settings(context),"measure_dimensions",False)) and not _modal_active_here(context)
+    if not measure:
+        _MEASURE_CALL_OUTS.pop(_view_key(context),None)
+        _MEASURE_GUIDES.pop(_view_key(context),None)
+    from . import component_handles
+    stage=component_handles.active
+    if stage is None and not enabled(context) and not measure:
         _DIM_HIT_RECTS.pop(_view_key(context),None)
         _HUD_RECTS.pop(_view_key(context),None)
         return
@@ -684,6 +948,14 @@ def _draw_2d():
         gpu.state.depth_test_set('NONE')
         modal_here = _modal_active_here(context)
         selected = _selected_semantic_target(context)
+        if measure:
+            _draw_measurements(context)
+            return
+        if modal_here and stage is not None:
+            stage.draw(context)
+            return
+        if modal_here and _STATE.snap_world and _STATE.axis_refs:
+            component_handles.guides(context,_STATE.axis_refs,_STATE.snap_world)
         _draw_screen_markers(context, selected, modal_here)
         if modal_here and _STATE.mode != "DIMENSION_EDIT":
             mode = _STATE.mode.replace('_',' ').title() if _STATE.mode else "Place"
@@ -738,6 +1010,8 @@ def remove_handlers():
         _HANDLER_2D = None
     _DIM_HIT_RECTS.clear()
     _HUD_RECTS.clear()
+    _MEASURE_CALL_OUTS.clear()
+    _MEASURE_GUIDES.clear()
     tag_redraw_all()
 
 

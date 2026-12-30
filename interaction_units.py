@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 
 
 _METRIC_RE = re.compile(r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(mm|cm|m)?\s*$", re.I)
@@ -173,6 +174,41 @@ def parse_architectural(text: str, *, default_inches: bool = True) -> float:
     inches = _parse_mixed_number(inches_text) if inches_text else 0.0
     total_inches = feet * 12.0 + inches
     return sign * total_inches * 0.0254
+
+
+def parse_rectangle_size(text: str) -> tuple[float, float]:
+    """Parse catalogue Width × Height, returning positive lengths in metres.
+
+    Bare dimensions default to inches unless an explicit metric suffix on
+    either dimension supplies the shared unit.
+    """
+    raw = str(text or "").strip()
+    if len(raw) > 256:
+        raise ValueError("Enter two dimensions")
+    raw = re.sub(r"^size\s*:\s*", "", raw, flags=re.I).rstrip(".").strip()
+    raw = raw.translate(str.maketrans({"″": '"', "′": "'", "“": '"', "”": '"',
+                                      "’": "'", "−": "-", "–": "-"}))
+    raw = re.sub(r"([¼½¾⅐-⅞])", r" \1", raw)
+    raw = unicodedata.normalize("NFKC", raw).replace("⁄", "/")
+    parts = [part.strip() for part in re.split(r"[xX×]", raw)]
+    if len(parts) != 2 or not all(parts):
+        raise ValueError("Enter X × Y, e.g. 5/8″ x 13/16″")
+    parts = [re.sub(r"\s*(?:inches|inch|in)\s*$", '"', part, flags=re.I)
+             for part in parts]
+    parts = [re.sub(r"\s*(?:feet|foot|ft)\b", "'", part, flags=re.I)
+             for part in parts]
+    metric = [re.search(r"(mm|cm|m)\s*$", part, re.I) for part in parts]
+    shared = next((m.group(1).lower() for m in metric if m), None)
+    result = []
+    for part, suffix in zip(parts, metric):
+        if suffix or (shared and not any(c in part for c in ('"', "'", "/"))):
+            value = parse_metric(part, default_unit=shared)
+        else:
+            value = parse_architectural(part)
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("Both dimensions must be finite and positive")
+        result.append(value)
+    return tuple(result)
 
 
 def format_length(context, value_m: float) -> str:

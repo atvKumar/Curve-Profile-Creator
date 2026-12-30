@@ -1,23 +1,25 @@
-# Curve Profile Creator 0.5.0
+# Curve Profile Creator 0.6.0
 
-Curve Profile Creator (CPC) is a Blender Extension for constructing, editing, committing, saving, reusing and sweeping architectural profile curves. It combines semantic architectural geometry and native Bézier editing with Blender's native bevel-object sweep.
+Create architectural mouldings in Blender, arrange profiles into reusable assemblies and sweep them along mesh edges or curves. CPC preserves editable construction data so you can revise the section after placement.
 
-**Compatibility:** Blender 5.2.0 or newer; maintainer production workflow validated on Blender 5.3. Release packaging and clean-install verification remain separate gates.
+**Blender 5.2 or newer** · GPL-3.0-or-later · [Release notes](docs/releases/0.6.0.md)
 
-**Data compatibility:** Recipe schema 13 (reads 11–13), .cpcprofile format 2 (reads 1–2), transform schema 1.
+## From a profile to a window surround
 
-## What's new in 0.5.0
+1. In **Build**, place the components of a casing. Drag the viewport handles, use Shift for fine movement or Ctrl for grid snapping, and press Enter to confirm. Commit the profile.
+2. In **Assembly**, choose **New Assembly**, add the casing and place a second profile beside it. Use G, R and S to move, rotate and scale. Press A to switch between the selected member and the whole assembly. Set the sweep origin and preview the output. Guide boards help with alignment and stay out of the sweep.
+3. Commit the assembly to create one native multi-spline section. Save it in **Library** for reuse. Recommit after editing to update linked sweeps. Check caps where outlines touch or overlap.
+4. In **Sweep**, save the sides and top of a window as one edge set and the sill as another. Assign the assembly to the surround and a separate profile to the sill. Use **Sweep Checked** to create both paths. Refresh saved edge sets after changing mesh topology.
 
-- Architectural component catalogue with optional end fillets, optical Scotia, configurable steps and linked quirks.
-- Native drawing, Auto Place, tangent repeat, contextual dimension editing and semantic transforms.
-- Library categories, metadata, reusable editable recipes and confirmed preset overwrite.
-- Native sweeps from selected mesh edges or existing curves, deterministic path extraction, 2D/3D handling, path reversal and shared/independent profile workflows.
-- Independent cross-section and path resolution controls.
-- Non-destructive optimized profile copies, adaptive sampling and optional component-level segment overrides for real-time topology.
+## Editing and snapping
+
+Use **Edit Handles** or **Curve Options** on a placed component. Drag a handle to adjust the shape. Enter confirms and Esc cancels. Bézier profiles use 32 subdivisions. Fullness ranges from 0.05 to 12. At either end of the Cyma bias range, one lobe disappears. Move Bias back toward the middle to restore it.
+
+For an existing connected planar outline, use F3 and search for **CPC: Convert Curve to Profile**. This works on native Bézier or poly curves. Review the reconstructed parts before committing.
 
 ## Install
 
-Install the built extension ZIP via Blender Preferences → Get Extensions → Install from Disk. In the 3D View, open the N sidebar and choose Profile. Use a properly built extension package, not an unvalidated source archive for store submission.
+Install the built extension ZIP via Blender Preferences → Get Extensions → Install from Disk. In the 3D View, open the N sidebar and choose Profile. Use the installable extension ZIP. GitHub source archives include development files.
 
 ## Build a profile
 
@@ -28,7 +30,21 @@ Install the built extension ZIP via Blender Preferences → Get Extensions → I
 5. Commit Profile. Preserve Bézier retains native control points and handles; sampled commit is available separately.
 6. Edit Active Profile and Recommit to revise a committed parametric profile without replacing its object identity.
 
+### Dimensions
+
+Enable the ruler icon at the top of the Profile sidebar (or F3 → CPC: Dimensions).
+Select one curve for its length and optional W/H and junction dimensions, or
+select multiple curves for a list and combined length. Junction **Included**
+uses the angle between adjoining rays (180° at a smooth continuation);
+**Turn** uses the change of direction (0° at a smooth continuation).
+**Both** shows the two supplementary sectors except where both readings
+are 90°. This does not change the central sweep of a circular core.
+Check Scene Properties → Units → Unit Scale if physical readings differ from
+the expected model size. Switching display units never rescales geometry.
+
 ## Library
+
+Use the profile and assembly filters to browse saved sections. The preview shows width, height, closure and the component or member count. In **Preferences → Add-ons → Curve Profile Creator**, choose a shared library folder and display units. Leave the folder blank for default storage. Display units do not resize the model.
 
 Save Profile Preset in Library. An authoritative editable CPC recipe is stored as a PARAMETRIC preset; a curve without a verified recipe is stored as STATIC. Use categories and metadata to organize reusable profiles. Confirm overwrite only when deliberately replacing the source preset. Loaded profiles and independent copies get distinct identities.
 
@@ -61,9 +77,9 @@ Maintainer testing on Blender 5.3 confirmed optimization, component-level adjust
 
 ## Documentation and release
 
-- [Release notes](docs/releases/0.5.0.md)
-- [Validation record](docs/validation/0.5.0.md)
-- [Release build and submission checklist](docs/releases/0.5.0-build.md)
+- [Release notes](docs/releases/0.6.0.md)
+- [0.5.0 validation record](docs/validation/0.5.0.md)
+- [0.5.0 build and submission checklist](docs/releases/0.5.0-build.md)
 - [Changelog](CHANGELOG.md)
 - [Architecture](ARCHITECTURE.md), [Design decisions](DESIGN_DECISIONS.md), [Roadmap](ROADMAP.md)
 - [Historical 0.4.7 guide](docs/history/0.4.7-user-guide.md)

@@ -8,7 +8,7 @@ from mathutils import Matrix, Vector, geometry as mu_geometry
 from bpy_extras import view3d_utils
 
 from . import architectural_components, architectural_recipes, compound_geometry, connected_transforms, geometry, interaction_units, junctions, library, placement_parameters, primitives, profile_presets, profile_transforms, properties, primitive_geometry, semantic_gestures, user_profiles, viewport_overlay, viewport_semantics
-from . import EXTENSION_VERSION, construction_snap, draw_geometry, semantic_paths, tangent_repeat
+from . import EXTENSION_VERSION, construction_snap, draw_geometry, semantic_paths, tangent_repeat, component_assembly
 
 
 def _settings(context):
@@ -111,6 +111,8 @@ def _placement_overlay_owner(op):
 
 
 def _placement_overlay_lines(op, context):
+    if getattr(op, "_handle_stage", None):
+        return ["Drag handles • Shift Fine", "R Rotate • S Scale", "1/2 Choose overlapping handle", "Enter Confirm • Esc Cancel"]
     lines = []
     dimension_mode = getattr(op, "_dimension_mode", None)
     if getattr(op, "_component_id", "") in {"CLASSICAL_SCOTIA","SCOTIA_PROFILE"}:
@@ -126,7 +128,7 @@ def _placement_overlay_lines(op, context):
             descriptor = op._placement_parameter_descriptor(dimension_mode)
             label = descriptor.label if descriptor else "Dimension"
             value = op._get_placement_dimension(dimension_mode)
-            shown = (str(int(value)) if descriptor and descriptor.semantic=="COUNT" else f"{value:.3f}×" if descriptor and descriptor.semantic=="FACTOR" else viewport_overlay.format_length(context, value))
+            shown = (str(int(value)) if descriptor and descriptor.semantic=="COUNT" else f"{math.degrees(value):.2f}°" if descriptor and descriptor.semantic=="ANGLE" else f"{value:.3f}×" if descriptor and descriptor.semantic=="FACTOR" else viewport_overlay.format_length(context, value))
             lines.append(f"{label}  {shown}")
             if descriptor and descriptor.semantic == "ARC_DEPTH":
                 radius = op._placement_arc_radius()
@@ -140,11 +142,11 @@ def _placement_overlay_lines(op, context):
         try:
             siblings = placement_parameters.by_hotkey_all(op._placement_parameter_map(), dimension_mode)
             if len(siblings) > 1:
-                lines.append(f"{dimension_mode} next member • Mouse adjust • Shift fine • Type exact value")
+                lines.append(f"{dimension_mode} Next • Shift Fine • Type value")
             else:
-                lines.append("Mouse adjust • Shift fine • Type exact value • Enter accept • Esc cancel")
+                lines.append("Shift Fine • Type value • Enter / Esc")
         except Exception:
-            lines.append("Mouse adjust • Shift fine • Type exact value • Enter accept • Esc cancel")
+            lines.append("Shift Fine • Type value • Enter / Esc")
         return lines
 
     if getattr(op, "_rotate_mode", False):
@@ -156,21 +158,22 @@ def _placement_overlay_lines(op, context):
                 lines.append(f"Typed  {typed}°")
         except Exception:
             pass
-        lines.append("Ctrl snap • Shift fine • Enter accept • Esc cancel")
+        lines.append("Ctrl Snap • Shift Fine • Enter / Esc")
         return lines
 
-    lines.append(f"Size  {float(getattr(op, '_semantic_size', 1.0)):.3f}× • Auto Align {'On' if getattr(op, '_auto_align', True) else 'Off'}")
+    lines.append(f"Wheel {float(getattr(op, '_semantic_size', 1.0)):.3f}× • A Align {'On' if getattr(op, '_auto_align', True) else 'Off'}")
     try:
         params = op._placement_parameter_map()
         component_id = getattr(op, "_component_id", "")
         values = getattr(op, "_arch_params", None) or {}
         if component_id in semantic_paths.EXTENSION_IDS:
-            primary=tuple(item for item in params if item.field not in {"fillet_a","fillet_b"})
+            primary=tuple(item for item in params if item.field not in {"fillet_a","fillet_b","start_angle","end_angle"})
             shortcuts=placement_parameters.shortcut_text(primary)
             if shortcuts: lines.append(shortcuts+" • R Rotate")
-            lines.extend(architectural_recipes.extension_shortcut_lines(values,component_id))
-            if any(x.hotkey in {"F","J"} for x in primary):
-                lines.append("F/J first fillets • press again for core")
+            hints=architectural_recipes.extension_shortcut_lines(values,component_id)
+            if hints and any(x.hotkey in {"F","J"} for x in primary):
+                hints[-1]="F/J: Length → Angle → Core"
+            lines.extend(hints)
             if component_id in {"STEP_PROFILE","QUIRK_BEAD"}:
                 lines.append("Shift+Q Equal Steps/Quirks • M Mode")
         elif component_id == "CLASSICAL_SCOTIA" and values.get("scotia_mode") == "OPTICAL":
@@ -197,6 +200,8 @@ def _placement_overlay_lines(op, context):
             lines.append((shortcuts + " • " if shortcuts else "") + "R Rotate")
     except Exception:
         lines.append("R Rotate • Tab Swap End • X/Y Flip")
+    if getattr(op, "_component_id", "") == "BEZIER_PROFILE":
+        lines.append("Click to place and adjust handles")
     return lines
 
 def _sync_placement_overlay(op, context, event=None):
@@ -220,6 +225,10 @@ def _sync_placement_overlay(op, context, event=None):
         mode = "Place"
         active_field = ""
 
+    stage = getattr(op, "_handle_stage", None)
+    if stage:
+        mode = "Edit Handles"
+        active_field = (stage.side or stage.preferred).title()
     snap_world = None
     snap_kind = ""
     snap_label = ""
@@ -232,9 +241,14 @@ def _sync_placement_overlay(op, context, event=None):
     # Packed recipes display their real children, not their endpoint proxy.
     preview_objects = getattr(op, "_parts", None) or [getattr(op, "_obj", None)]
     preview_chains = []
+    resolution = primitives.BEZIER_PROFILE_RESOLUTION if getattr(op, "_component_id", "") == "BEZIER_PROFILE" else 20
     for obj in preview_objects:
         if obj is not None:
-            preview_chains.extend(geometry.sample_curve_object_world(obj, resolution=20))
+            preview_chains.extend(geometry.sample_curve_object_world(obj, resolution=resolution))
+    preview_handles = []
+    if getattr(op,"_component_id",None)=="BEZIER_PROFILE" and preview_objects[0] is not None:
+        from .bezier_handle_tools import handle_guides
+        preview_handles=handle_guides(preview_objects[0])
     preview_endpoints = []
     proxy = getattr(op, "_obj", None)
     if proxy is not None:
@@ -252,6 +266,7 @@ def _sync_placement_overlay(op, context, event=None):
         lines=_placement_overlay_lines(op, context),
         preview_chains=preview_chains,
         preview_endpoints=preview_endpoints,
+        preview_handles=preview_handles,
         anchor_index=int(getattr(op, "anchor_index", 0)),
     )
 
@@ -720,7 +735,11 @@ class CPC_OT_PlacePart(Operator):
         mouse2d = Vector((event.mouse_x-region.x, event.mouse_y-region.y)) if mouse2d is None else Vector(mouse2d)
         origin = context.scene.cursor.location.copy() if origin is None else origin.copy()
         settings = _settings(context)
+        viewport_overlay._STATE.axis_refs=()
+        if getattr(event,"alt",False):
+            return None
         max_px = float(settings.snap_pixels)
+        axis_refs=[origin]
         candidates = []
 
         def add_candidate(priority, world, outward, hit, kind, label):
@@ -752,6 +771,8 @@ class CPC_OT_PlacePart(Operator):
             end = library.object_endpoint_world(obj, 1)
 
             for endpoint, world in ((0, start), (1, end)):
+                if candidate_filter is None:
+                    axis_refs.append(world)
                 outward = library.object_endpoint_outward_world(obj, endpoint)
                 if settings.snap_endpoints:
                     add_candidate(0, world, outward, (obj, endpoint), "ENDPOINT", f"Endpoint • {obj.name} • {'End' if endpoint else 'Start'}")
@@ -785,14 +806,23 @@ class CPC_OT_PlacePart(Operator):
                 }
                 add_candidate(2, midpoint, None, host_hit, "MIDPOINT", f"{midpoint_label} • {obj.name}")
 
-        if candidates:
+        if candidates and (not getattr(event,"ctrl",False) or candidate_filter is not None):
             return min(candidates, key=lambda c: (c[0], c[1]))
         # Grid is a positional fallback, never a semantic junction or tangent.
         # Unlike endpoint snaps, grid quantization does not depend on zoom.
-        if settings.snap_grid and free_target is not None:
+        if (free_target is not None and candidate_filter is None and getattr(settings,"snap_axes",False)
+                and not getattr(event,"ctrl",False)):
+            grid=(origin,construction_snap.grid_step(settings,event)) if settings.snap_grid else None
+            target,refs,label=construction_snap.aligned_target(free_target,axis_refs,
+                lambda pt:view3d_utils.location_3d_to_region_2d(region,rv3d,pt),max_px,
+                axes=True,endpoints=False,grid=grid)
+            if refs:
+                viewport_overlay._STATE.axis_refs=tuple(refs)
+                return (3,0.,target,None,None,"AXIS",label)
+        if (settings.snap_grid or getattr(event,"ctrl",False)) and free_target is not None:
             target = Vector(construction_snap.snap_xy(
-                free_target, origin, float(settings.snap_grid_spacing)))
-            label = "Grid • " + interaction_units.format_length(context, float(settings.snap_grid_spacing))
+                free_target, origin, construction_snap.grid_step(settings,event)))
+            label = "Grid • " + interaction_units.format_length(context, construction_snap.grid_step(settings,event))
             return (3, 0.0, target, None, None, "GRID", label)
         return None
 
@@ -867,8 +897,7 @@ class CPC_OT_PlacePart(Operator):
         angle_degrees = math.degrees(self._rotation_offset - self._rotate_start_offset)
         typed = f" | Typed: {self._rotate_numeric}°" if self._rotate_numeric else ""
         context.workspace.status_text_set(
-            f"Rotate Part | Mouse: Free  Ctrl: {_settings(context).rotation_snap_degrees:.0f}° Snap  "
-            f"Shift: Fine  Type Angle  LMB/Enter: Accept  RMB/Esc: Cancel | Δ {angle_degrees:.2f}°{typed}"
+            f"Rotate Δ {angle_degrees:.2f}°{typed} | Ctrl Snap {_settings(context).rotation_snap_degrees:g}° • Shift Fine • Type angle • Enter / Esc"
         )
 
     def _apply_rotation_from_mouse(self, context, event):
@@ -897,7 +926,7 @@ class CPC_OT_PlacePart(Operator):
 
     @staticmethod
     def _numeric_char(event):
-        if event.ascii and event.ascii in "0123456789.-":
+        if getattr(event,"ascii","") and event.ascii in "0123456789.-":
             return event.ascii
         mapping = {
             'ZERO': '0', 'ONE': '1', 'TWO': '2', 'THREE': '3', 'FOUR': '4',
@@ -1109,10 +1138,10 @@ class CPC_OT_PlacePart(Operator):
         typed = str(getattr(self, "_dimension_numeric", "") or "")
         suffix = f" | Typed {typed}" if typed else ""
         siblings = placement_parameters.by_hotkey_all(self._placement_parameter_map(), self._dimension_mode)
-        cycle_hint = f"  {self._dimension_mode}: Next member" if len(siblings) > 1 else ""
-        shown = (str(int(value)) if descriptor and descriptor.semantic=="COUNT" else f"{value:.3f}×" if descriptor and descriptor.semantic=="FACTOR" else viewport_overlay.format_length(context, value))
+        cycle_hint = f" • {self._dimension_mode} Next" if len(siblings) > 1 else ""
+        shown = (str(int(value)) if descriptor and descriptor.semantic=="COUNT" else f"{math.degrees(value):.2f}°" if descriptor and descriptor.semantic=="ANGLE" else f"{value:.3f}×" if descriptor and descriptor.semantic=="FACTOR" else viewport_overlay.format_length(context, value))
         context.workspace.status_text_set(
-            f"Adjust {label} | Mouse: Adjust  Shift: Fine{cycle_hint}  Type exact value  LMB/Enter: Accept  RMB/Esc: Cancel | Value {shown}{suffix}"
+            f"{label}: {shown}{suffix} | Shift Fine{cycle_hint} • Type value • Enter / Esc"
         )
 
     def _apply_dimension_from_mouse(self, context, event):
@@ -1123,6 +1152,8 @@ class CPC_OT_PlacePart(Operator):
         descriptor = self._placement_parameter_descriptor(self._dimension_mode)
         if descriptor and descriptor.semantic=="COUNT":
             value=max(1,round(self._dimension_start_value+self._dimension_raw_delta*15))
+        elif descriptor and descriptor.semantic == "ANGLE":
+            value = self._dimension_start_value + self._dimension_raw_delta * 0.5
         elif descriptor and descriptor.semantic == "SIGNED_LENGTH":
             scale = max(abs(self._dimension_start_value), float(self._arch_params["height"])*.1)
             value = self._dimension_start_value + scale*self._dimension_raw_delta
@@ -1143,7 +1174,9 @@ class CPC_OT_PlacePart(Operator):
                 if typed:
                     try:
                         descriptor = self._placement_parameter_descriptor(self._dimension_mode)
-                        if descriptor and descriptor.semantic in {"FACTOR","COUNT"}:
+                        if descriptor and descriptor.semantic == "ANGLE":
+                            value = semantic_gestures.parse_angle_degrees(typed)
+                        elif descriptor and descriptor.semantic in {"FACTOR","COUNT"}:
                             value = semantic_gestures.parse_positive_factor(typed)
                         else:
                             value = interaction_units.parse_length(
@@ -1198,7 +1231,9 @@ class CPC_OT_PlacePart(Operator):
                 if typed:
                     try:
                         descriptor = self._placement_parameter_descriptor(self._dimension_mode)
-                        if descriptor and descriptor.semantic in {"FACTOR","COUNT"}:
+                        if descriptor and descriptor.semantic == "ANGLE":
+                            value = semantic_gestures.parse_angle_degrees(typed)
+                        elif descriptor and descriptor.semantic in {"FACTOR","COUNT"}:
                             value = semantic_gestures.parse_positive_factor(typed)
                         else:
                             value = interaction_units.parse_length(
@@ -1308,8 +1343,9 @@ class CPC_OT_PlacePart(Operator):
         dimension_keys = placement_parameters.shortcut_text(params)
         dimension_keys = ("  " + dimension_keys.replace(" • ", "  ")) if dimension_keys else ""
         context.workspace.status_text_set(
-            "Place Profile Part | LMB/Enter: Commit  RMB/Esc: Cancel  "
-            f"Tab: Swap End  X/Y: Flip  Wheel: Size  R: Rotate{dimension_keys}  A: Auto Align"
+            ("Place | Click or Enter to adjust handles" if getattr(self,"_component_id","")=="BEZIER_PROFILE" else "Place | Enter Commit")
+            + " • Esc Cancel • Tab Anchor • X/Y Flip • Wheel Size • R Rotate"
+            f"{dimension_keys} • A Align"
         )
 
         if event.type == 'MOUSEMOVE':
@@ -1410,6 +1446,7 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
     _instance_id = ""
     _seq_start = 0
     _component_id = ""
+    _handle_stage = None
     _arch_params = None
 
     anchor_index: IntProperty(default=0, min=0, max=1, options={'HIDDEN'})
@@ -1437,6 +1474,10 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
     _dimension_modal = CPC_OT_PlacePart._dimension_modal
 
     def _cleanup(self, context, remove=True):
+        from . import component_handles
+        if getattr(component_handles.active,"op",None) is self:
+            component_handles.active=None
+        self._handle_stage=None
         context.workspace.status_text_set(None)
         _clear_placement_overlay(self)
         if remove:
@@ -1469,6 +1510,8 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
         descriptor = self._placement_parameter_descriptor(mode)
         if descriptor is None:
             raise KeyError(mode)
+        if descriptor.semantic=="ANGLE":
+            return architectural_recipes.extension_angle(self._component_id,self._arch_params,descriptor.field.removesuffix("_angle"))
         if descriptor.field in {"step_tread","step_rise"}:
             return semantic_paths.step_size(self._arch_params)[0 if descriptor.field=="step_tread" else 1]
         return float(self._arch_params.get(descriptor.field, 0.001))
@@ -1507,7 +1550,7 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
         baseline = getattr(self, "_packed_dimension_baseline", None)
         if baseline is not None:
             self._arch_params = dict(baseline)
-        if descriptor.semantic != "SIGNED_LENGTH":
+        if descriptor.semantic not in {"SIGNED_LENGTH","ANGLE"}:
             value = max(value,1e-6)
         if descriptor.field == "scotia_p2_y":
             value = max(value, self._arch_params["scotia_p1_y"] + max(self._arch_params["height"]*1e-5,1e-9))
@@ -1518,7 +1561,10 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
         if self._component_id in semantic_paths.EXTENSION_IDS:
             if descriptor.field=="fillet_a": self._arch_params["start_enabled"]=True
             if descriptor.field=="fillet_b": self._arch_params["end_enabled"]=True
-        self._arch_params = semantic_paths.edit(self._arch_params,descriptor.field,value) if self._component_id in semantic_paths.IDS else dict(self._arch_params,**{descriptor.field:value})
+        if descriptor.semantic=="ANGLE":
+            self._arch_params=architectural_recipes.edit_extension_angle(self._component_id,self._arch_params,descriptor.field.removesuffix("_angle"),value)
+        else:
+            self._arch_params = semantic_paths.edit(self._arch_params,descriptor.field,value) if self._component_id in semantic_paths.IDS else dict(self._arch_params,**{descriptor.field:value})
         self._arch_params = architectural_recipes.normalize_parameters(self._component_id, self._arch_params)
         self._local_matrices = architectural_components.refresh_preview(
             self._obj, self._parts, self._component_id, self._arch_params
@@ -1677,6 +1723,36 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
         return {'FINISHED'}
 
     def modal(self, context, event):
+        if self._handle_stage is not None:
+            if event.value == 'PRESS' and event.type in {'ESC','RIGHTMOUSE','RET','NUMPAD_ENTER'}:
+                stage, self._handle_stage = self._handle_stage, None
+                if event.type in {'ESC','RIGHTMOUSE'}:
+                    from .component_handles import Session
+                    if isinstance(stage,Session):
+                        stage.finish(context,True)
+                    self._cleanup(context)
+                    return {'CANCELLED'}
+                try:
+                    from .component_handles import Session
+                    if isinstance(stage,Session):
+                        stage.finish(context,False)
+                    else:
+                        stage.accept()
+                except Exception as exc:
+                    self.report({'ERROR'}, str(exc))
+                    self._cleanup(context)
+                    return {'CANCELLED'}
+                return self._finalize(context)
+            from .component_handles import Session
+            if isinstance(self._handle_stage,Session):
+                try:
+                    return self._handle_stage.event(context,event)
+                except Exception as exc:
+                    self.report({'ERROR'},str(exc))
+                    self._cleanup(context)
+                    return {'CANCELLED'}
+            from .bezier_handle_tools import handle_event
+            return handle_event(self._handle_stage, context, event)
         if (self._component_id in semantic_paths.IDS and not self._rotate_mode
             and event.value=="PRESS" and not self._dimension_numeric):
             key=event.type
@@ -1736,6 +1812,22 @@ class CPC_OT_PlaceArchitecturalComponent(Operator):
             context.area.tag_redraw()
             return {'RUNNING_MODAL'}
         if not self._rotate_mode and not self._dimension_mode and event.value == 'PRESS' and event.type in {'LEFTMOUSE', 'RET', 'NUMPAD_ENTER'}:
+            if self._component_id == "BEZIER_PROFILE":
+                from .bezier_handle_tools import PlacementHandles
+                self._handle_stage = PlacementHandles(self, _placement_window_region(context), context.space_data.region_3d)
+                context.workspace.status_text_set("Drag handles • Shift Fine • 1/2 Choose overlap • Enter Confirm • Esc Cancel")
+                _sync_placement_overlay(self, context, event)
+                return {'RUNNING_MODAL'}
+            from .component_handles import KINDS, Session
+            if (event.type=='LEFTMOUSE' and self._component_id in KINDS and
+                    context.scene.cpc_settings.handle_stage):
+                self._handle_stage=Session(context,self._parts[0],self)
+                context.workspace.status_text_set("Drag handles • Enter Confirm • Esc Cancel")
+                viewport_overlay.update_modal(owner=_placement_overlay_owner(self),mode='COMPONENT_EDIT',
+                    preview_chains=[],preview_endpoints=[],preview_handles=[],snap_world=None)
+                self._handle_stage.preview()
+                context.area.tag_redraw()
+                return {'RUNNING_MODAL'}
             return self._finalize(context)
         return CPC_OT_PlacePart.modal(self, context, event)
 
@@ -1863,6 +1955,70 @@ class CPC_OT_RepeatAlongTangent(Operator):
         return {'FINISHED'}
 
 
+class CPC_OT_ComponentAssembly(Operator):
+    bl_idname = "cpc.component_assembly"
+    bl_label = "CPC Component Assembly"
+    bl_description = "Duplicate, detach, flip or mirror selected CPC construction components"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    action: EnumProperty(items=(
+        ('DUPLICATE', "Duplicate Selected", "Independent copy; move with Blender G"),
+        ('FLIP_X', "Flip X", "Negate construction X about the active endpoint"),
+        ('FLIP_Y', "Flip Y", "Negate construction Y about the active endpoint"),
+        ('MIRROR_X', "Mirror X", "Copy selected open chain across the vertical line through its free endpoint"),
+        ('MIRROR_Y', "Mirror Y", "Copy selected open chain across the horizontal line through its free endpoint"),
+        ('DETACH', "Detach Selected", "Remove only connections to unselected components"),
+    ), default='DUPLICATE')
+
+    @classmethod
+    def description(cls, context, properties):
+        action = properties.action
+        if action.startswith("FLIP_"):
+            return f"Reflect selected components in {action[-1]} around the active Edit Anchor"
+        if action.startswith("MIRROR_"):
+            return f"Create a reflected copy in {action[-1]} at the free endpoint of the selected chain"
+        if action == "DETACH":
+            return "Detach external connections; retain junctions inside the selection"
+        return "Create independent copies of selected components; use G to reposition"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.mode == 'OBJECT' and junctions.reconnect_eligible(context.object)
+                    and not viewport_overlay.interaction_active())
+
+    def execute(self, context):
+        settings = _settings(context)
+        try:
+            active = context.object
+            available = _active_builder_parts(context.scene, settings)
+            parts = component_assembly.selection(context.selected_objects, active, available)
+            pivot = component_assembly.anchor(active)
+            tolerance = max(float(settings.merge_tolerance), 1e-7)
+            copies = None
+            if self.action == 'DUPLICATE':
+                copies = component_assembly.duplicate(context, parts, available)
+            elif self.action.startswith('FLIP_'):
+                component_assembly.flip(context, parts, pivot, self.action[-1], available)
+            elif self.action.startswith('MIRROR_'):
+                copies = component_assembly.mirror(context, parts, pivot, self.action[-1], available, tolerance)
+            elif self.action == 'DETACH':
+                count = component_assembly.detach(parts, available)
+                self.report({'INFO'}, f"Detached {count} external connections")
+            if copies:
+                for obj in list(context.selected_objects):
+                    obj.select_set(False)
+                for clone in copies.values():
+                    clone.select_set(True)
+                context.view_layer.objects.active = copies[active]
+                if self.action == 'DUPLICATE':
+                    self.report({'INFO'}, "Copy selected • G Move")
+            viewport_overlay.tag_redraw_all(context)
+        except Exception as exc:
+            self.report({'WARNING'}, str(exc))
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
 class CPC_OT_ViewportDimensionEdit(Operator):
     bl_idname = "cpc.viewport_dimension_edit"
     bl_label = "Edit Semantics in Viewport"
@@ -1915,7 +2071,7 @@ class CPC_OT_ViewportDimensionEdit(Operator):
     def _set_status(self, context):
         unit_mode = str(getattr(_settings(context), "viewport_unit_mode", "SCENE"))
         context.workspace.status_text_set(
-            f"CPC Semantic Edit [{unit_mode.title()}] | Drag or type a value • Shift fine • Ctrl snap • Shift+Ctrl fine snap • Esc exit"
+            f"Edit ({unit_mode.title()}) | Drag / type • Shift Fine • Ctrl Snap • Shift+Ctrl Fine Snap • Esc"
         )
 
     def _clear_pointer_gesture(self):
@@ -2406,6 +2562,10 @@ class CPC_OT_ViewportDimensionEdit(Operator):
                     area_ptr=self._area_ptr,
                     region_ptr=self._region_ptr,
                 )
+                if hit=="component_handles":
+                    self._finish(context)
+                    bpy.ops.cpc.component_handles('INVOKE_DEFAULT')
+                    return {'FINISHED'}
                 field = viewport_semantics.field_by_id(self._target, hit) if hit else None
                 if field and field.editable:
                     self._begin_pointer_field(field, mouse_region)
@@ -2426,7 +2586,7 @@ class CPC_OT_ViewportDimensionEdit(Operator):
 class CPC_OT_SetEditAnchor(Operator):
     bl_idname = "cpc.set_edit_anchor"
     bl_label = "Set Edit Anchor"
-    bl_description = "Choose which endpoint stays fixed during CPC rotation and semantic dimension edits"
+    bl_description = "Choose the fixed endpoint for semantic edits and the assembly Flip/Mirror pivot"
     bl_options = {'REGISTER', 'UNDO'}
 
     anchor: IntProperty(name="Anchor", default=0, min=0, max=1, options={'HIDDEN'})
@@ -2436,7 +2596,7 @@ class CPC_OT_SetEditAnchor(Operator):
         obj = context.object
         return bool(
             obj and obj.type == 'CURVE' and obj.get("cpc_part")
-            and obj.get("cpc_parametric") and not obj.get("cpc_preview")
+            and (obj.get("cpc_parametric") or obj.get("cpc_custom_bezier")) and not obj.get("cpc_preview")
         )
 
     def execute(self, context):
@@ -2527,7 +2687,7 @@ class CPC_OT_ReconnectTouchingEndpoints(Operator):
 class CPC_OT_DrawProfile(Operator):
     bl_idname = "cpc.draw_profile"
     bl_label = "Draw Profile"
-    bl_description = "Draw one native Bezier profile from continuous lines and tangent arcs"
+    bl_description = "Draw one native Bezier profile from continuous lines, tangent arcs and dragged Bézier handles"
     bl_options = {'REGISTER', 'UNDO'}
 
     _obj = None
@@ -2538,7 +2698,8 @@ class CPC_OT_DrawProfile(Operator):
     def poll(cls, context):
         return (getattr(context,"mode","") == 'OBJECT'
                 and getattr(context,"area",None) is not None
-                and context.area.type == 'VIEW_3D')
+                and context.area.type == 'VIEW_3D'
+                and not viewport_overlay.interaction_active())
 
     def invoke(self, context, event):
         region = next((r for r in context.area.regions if r.type == 'WINDOW'),None)
@@ -2551,6 +2712,10 @@ class CPC_OT_DrawProfile(Operator):
         self._start = None
         self._start_hit = None
         self._start_tangent = None
+        self._start_handle = None
+        self._pending_handle = None
+        self._drag = None
+        self._raw_target = None
         self._history = []
         self._mode = 'LINE'
         self._axis = ''
@@ -2563,18 +2728,30 @@ class CPC_OT_DrawProfile(Operator):
         viewport_overlay.begin_modal(self._OWNER,title="Draw Profile",mode="DRAW",
                                      area_ptr=self._area_ptr,region_ptr=self._region_ptr)
         self._hud(context)
-        context.workspace.status_text_set("Draw Profile | Click start • L Line • A Arc • Enter Finish • Esc Cancel")
+        context.workspace.status_text_set("Draw Profile | Click start • L Line • A Arc • B Bézier • Enter Finish • Esc Cancel")
         context.window_manager.modal_handler_add(self)
         return {'RUNNING_MODAL'}
 
     def _spans(self):
-        return tuple(seg for spans, _ in self._history for seg in spans)
+        return tuple(seg for spans, _, _ in self._history for seg in spans)
 
     def _end(self):
         return self._history[-1][0][-1].p1 if self._history else self._start
 
     def _tangent(self):
         return draw_geometry.end_tangent(self._history[-1][0]) if self._history else self._start_tangent
+
+    def _outgoing_handle(self):
+        return self._history[-1][2] if self._history else self._start_handle
+
+    def _aligned_indices(self):
+        result = [0] if self._start_handle is not None else []
+        index = 0
+        for spans, _, handle in self._history:
+            index += len(spans)
+            if handle is not None:
+                result.append(index)
+        return result
 
     def _world(self, p):
         return (p[0],p[1],self._origin.z)
@@ -2607,8 +2784,20 @@ class CPC_OT_DrawProfile(Operator):
         if self._start is not None:
             target = self._target or self._end()
             ends = [self._world(self._start),self._world(target)]
+        handles = []
+        if self._mode == 'BEZIER':
+            if self._start is not None and self._outgoing_handle() is not None:
+                anchor, handle = self._end(), self._outgoing_handle()
+                handles.append(tuple(self._world((anchor[0]+sign*handle[0],anchor[1]+sign*handle[1]))
+                                     for sign in (-1,0,1)))
+            if self._target is not None and self._pending_handle is not None:
+                anchor, handle = self._target, self._pending_handle
+                handles.append(tuple(self._world((anchor[0]+sign*handle[0],anchor[1]+sign*handle[1]))
+                                     for sign in (-1,0,1)))
+        if self._start is None and self._target is not None:
+            ends = [self._world(self._target)]
         lines = ["Click start point" if self._start is None else
-                 f"{self._mode.title()} • {len(self._history)} span(s)"]
+                 f"{'Bézier' if self._mode == 'BEZIER' else self._mode.title()} • {len(self._history)} span(s)"]
         if self._axis:
             lines.append(f"Axis: {self._axis}")
         if self._start is not None and self._target is not None:
@@ -2618,28 +2807,39 @@ class CPC_OT_DrawProfile(Operator):
             lines.append("Typed chord: "+self._typed)
         if self._error:
             lines.append(self._error)
-        lines += ["L Line • A Tangent arc • X/Y Axis", "Click point • Enter Finish",
-                  "Type chord + Enter • Backspace Undo", "Esc Cancel • Open profiles only"]
+        lines += ["L Line • A Arc • B Bézier • X/Y Axis",
+                  "Click corner • Drag handles" if self._mode == 'BEZIER' else "Click point",
+                  "Enter Finish • Backspace Undo • Esc Cancel",
+                  "Type chord + Enter"]
         viewport_overlay.update_modal(owner=self._OWNER,mode="DRAW",lines=lines,
             snap_kind=snap[5] if snap else "",snap_label=snap[6] if snap else "",
             snap_world=snap[2] if snap else None,preview_chains=[chain] if chain else [],
-            preview_endpoints=ends,anchor_index=1)
+            preview_endpoints=ends,preview_handles=handles,anchor_index=1)
 
-    def _update(self,context,event,region):
-        self._candidate = None
-        self._candidate_hit = None
-        self._error = ''
+    def _pointer_world(self,context,event,region):
         coord = Vector((event.mouse_x-region.x,event.mouse_y-region.y))
         rv3d = context.space_data.region_3d
         ray = view3d_utils.region_2d_to_origin_3d(region,rv3d,coord)
         direction = view3d_utils.region_2d_to_vector_3d(region,rv3d,coord)
         if abs(direction.z) < 1e-8:
+            return None
+        free = ray+direction*((self._origin.z-ray.z)/direction.z)
+        free.z = self._origin.z
+        return free
+
+    def _update(self,context,event,region):
+        self._candidate = None
+        self._candidate_hit = None
+        self._pending_handle = None
+        self._error = ''
+        coord = Vector((event.mouse_x-region.x,event.mouse_y-region.y))
+        free = self._pointer_world(context,event,region)
+        self._raw_target = free.copy() if free is not None else None
+        if free is None:
             self._target = None
             self._error = "Use Top view or a non-edge-on drawing view"
             self._hud(context)
             return
-        free = ray+direction*((self._origin.z-ray.z)/direction.z)
-        free.z = self._origin.z
         snap = self._nearest_snap(context,event,region=region,mouse2d=coord,
                                   origin=self._origin,free_target=free,
                                   plane_tolerance=1e-7,
@@ -2689,6 +2889,8 @@ class CPC_OT_DrawProfile(Operator):
                 if tangent is None:
                     raise ValueError("Draw a line first or start from a tangent snap")
                 self._candidate = draw_geometry.tangent_arc_span(end,tangent,self._target)
+            elif self._mode == 'BEZIER':
+                self._candidate = draw_geometry.bezier_span(end,self._target,start_handle=self._outgoing_handle())
             else:
                 self._candidate = draw_geometry.line_span(end,self._target)
             self._candidate_hit = hit
@@ -2696,20 +2898,49 @@ class CPC_OT_DrawProfile(Operator):
             self._error = str(exc)
         self._hud(context,snap)
 
+    def _begin_bezier_drag(self,event):
+        if self._target is None or self._raw_target is None or (self._start is not None and not self._candidate):
+            return False
+        # Freeze the snapped endpoint; handle length is relative to raw mouse
+        # displacement, so snapping never creates a spurious tangent.
+        self._drag = ((event.mouse_x,event.mouse_y),self._raw_target.copy())
+        return True
+
+    def _update_bezier_drag(self,context,event,region):
+        pixels, raw_start = self._drag
+        free = self._pointer_world(context,event,region)
+        if free is None:
+            return
+        delta = free-raw_start
+        moved = math.hypot(event.mouse_x-pixels[0],event.mouse_y-pixels[1])
+        self._pending_handle = (delta.x,delta.y) if moved >= 4 and math.hypot(delta.x,delta.y)>1e-9 else None
+        if self._start is not None:
+            self._candidate = draw_geometry.bezier_span(self._end(),self._target,
+                start_handle=self._outgoing_handle(),end_handle=self._pending_handle)
+        self._hud(context)
+
+    def _finish_bezier_drag(self,context,event,region):
+        self._update_bezier_drag(context,event,region)
+        self._drag = None
+        return self._accept(context)
+
     def _accept(self,context):
         if self._start is None:
             if self._target is None:
                 return False
             self._start = self._target
             self._start_hit = self._candidate_hit
-            self._start_tangent = getattr(self,"_start_direction",None)
+            self._start_handle = self._pending_handle if self._mode == 'BEZIER' else None
+            self._start_tangent = self._start_handle or getattr(self,"_start_direction",None)
         elif self._candidate:
-            self._history.append((self._candidate,self._candidate_hit))
+            self._history.append((self._candidate,self._candidate_hit,
+                                  self._pending_handle if self._mode == 'BEZIER' else None))
         else:
             return False
         self._candidate = None
         self._candidate_hit = None
         self._typed = ''
+        self._pending_handle = None
         self._error = ''
         self._hud(context)
         return True
@@ -2743,7 +2974,7 @@ class CPC_OT_DrawProfile(Operator):
                 self._hud(context)
                 return {'RUNNING_MODAL'}
         try:
-            spec = draw_geometry.bezier_spec(self._spans())
+            spec = draw_geometry.bezier_spec(self._spans(),aligned_indices=self._aligned_indices())
             seq = _next_seq(context.scene,settings)
             coll = library.ensure_builder_collection(context.scene)
             obj = geometry.create_custom_bezier_part("CPC_Drawn_Profile",spec,coll)
@@ -2784,7 +3015,7 @@ class CPC_OT_DrawProfile(Operator):
         return {'FINISHED'}
 
     def modal(self,context,event):
-        if event.type in {'ESC','RIGHTMOUSE'} and event.value == 'PRESS':
+        if event.type == 'WINDOW_DEACTIVATE' or (event.type in {'ESC','RIGHTMOUSE'} and event.value == 'PRESS'):
             self._cleanup(context)
             return {'CANCELLED'}
         region = self._region(context)
@@ -2792,6 +3023,12 @@ class CPC_OT_DrawProfile(Operator):
             return {'PASS_THROUGH'}
         x,y = event.mouse_x-region.x,event.mouse_y-region.y
         inside = 0 <= x < region.width and 0 <= y < region.height
+        if self._drag is not None:
+            if event.type in {'MOUSEMOVE','INBETWEEN_MOUSEMOVE'}:
+                self._update_bezier_drag(context,event,region)
+            elif event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
+                self._finish_bezier_drag(context,event,region)
+            return {'RUNNING_MODAL'}
         if event.type in {'MIDDLEMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE','TRACKPADPAN','TRACKPADZOOM'}:
             return {'PASS_THROUGH'}
         if event.type == 'MOUSEMOVE':
@@ -2815,7 +3052,10 @@ class CPC_OT_DrawProfile(Operator):
                            r.x <= event.mouse_x < r.x+r.width and
                            r.y <= event.mouse_y < r.y+r.height for r in context.area.regions):
                     self._update(context,event,region)
-                    self._accept(context)
+                    if self._mode == 'BEZIER':
+                        self._begin_bezier_drag(event)
+                    else:
+                        self._accept(context)
             return {'RUNNING_MODAL'}
         if event.type == 'BACK_SPACE':
             if self._typed:
@@ -2823,7 +3063,7 @@ class CPC_OT_DrawProfile(Operator):
             elif self._history:
                 self._history.pop()
             else:
-                self._start = self._start_hit = self._start_tangent = None
+                self._start = self._start_hit = self._start_tangent = self._start_handle = None
             self._candidate = None
             self._target = None
             if inside:
@@ -2831,7 +3071,7 @@ class CPC_OT_DrawProfile(Operator):
             else:
                 self._hud(context)
             return {'RUNNING_MODAL'}
-        if event.type in {'L','A','X','Y','C'} and not self._typed:
+        if event.type in {'L','A','B','X','Y','C'} and not self._typed:
             if event.type == 'L':
                 self._mode = 'LINE'
             elif event.type == 'A':
@@ -2840,6 +3080,8 @@ class CPC_OT_DrawProfile(Operator):
                     self._hud(context)
                     return {'RUNNING_MODAL'}
                 self._mode = 'ARC'
+            elif event.type == 'B':
+                self._mode = 'BEZIER'
             elif event.type in {'X','Y'}:
                 self._axis = '' if self._axis == event.type else event.type
             else:
@@ -3226,6 +3468,11 @@ class CPC_OT_CommitProfile(Operator):
                 profile = geometry.create_profile_curve(self.profile_name, chains, anchor, coll)
             profile_id = _ensure_profile_id(profile)
 
+        if commit_mode == 'BEZIER' and any(o.get("cpc_arch_component_id") == "BEZIER_PROFILE" for o in parts):
+            profile.data.resolution_u = profile.data.render_resolution_u = primitives.BEZIER_PROFILE_RESOLUTION
+            for spline in profile.data.splines:
+                spline.resolution_u = primitives.BEZIER_PROFILE_RESOLUTION
+
         # Once committed, every part belongs explicitly to this profile rather
         # than the transient build session.
         for obj in parts:
@@ -3495,17 +3742,16 @@ class CPC_OT_SaveUserProfile(Operator):
         layout.prop(self, "description")
         if self.inherited_name:
             box=layout.box()
-            box.label(text=f"Source preset: {self.inherited_name}")
-            box.label(text=f"Save revision {self.inherited_revision+1}")
+            box.label(text=f"{self.inherited_name} • Rev {self.inherited_revision+1}")
             if self.overwrite_token:
                 box.prop(self,"overwrite_source")
                 if self.overwrite_source:
                     box.label(text=f"Replace: {self.overwrite_name}",icon='ERROR')
                     box.prop(self,"confirm_overwrite")
                 else:
-                    box.label(text="Save New • source stays unchanged")
+                    box.label(text="New copy • source unchanged")
             else:
-                box.label(text="Save New • source unavailable or changed")
+                box.label(text="New copy • source changed or missing")
 
         classification = layout.box()
         classification.label(text="Library Info", icon='ASSET_MANAGER')
@@ -3513,7 +3759,7 @@ class CPC_OT_SaveUserProfile(Operator):
         classification.prop(self, "tags")
         hint = classification.row()
         hint.enabled = False
-        hint.label(text="Category may be existing or new • Tags are comma-separated")
+        hint.label(text="Tags: comma-separated")
 
         source_box = layout.box()
         source_box.label(text="Source (Optional)", icon='INFO')
@@ -3530,9 +3776,6 @@ class CPC_OT_SaveUserProfile(Operator):
             info = box.row()
             info.enabled = False
             info.label(text=reason)
-            note = box.row()
-            note.enabled = False
-            note.label(text="PNG thumbnail is generated automatically")
 
     def execute(self, context):
         source = self._source(context)
@@ -3618,9 +3861,6 @@ class CPC_OT_RenameUserProfileCategory(Operator):
         row.enabled = False
         row.label(text=f"Category: {self.old_name}")
         layout.prop(self, "new_name")
-        note = layout.row()
-        note.enabled = False
-        note.label(text="0.4.3 renames categories; merge/delete are intentionally not included")
 
     def execute(self, context):
         try:
@@ -3682,7 +3922,7 @@ class CPC_OT_EditUserProfileInfo(Operator):
         source_box.prop(self, "source_license")
         note = layout.row()
         note.enabled = False
-        note.label(text="Geometry, recipe, preset ID and PNG thumbnail are not rewritten")
+        note.label(text="Metadata only • geometry unchanged")
 
     def execute(self, context):
         settings = _settings(context)
@@ -3725,7 +3965,9 @@ class CPC_OT_LoadUserProfile(Operator):
         except Exception as exc:
             self.report({'ERROR'}, f"Could not load User Profile: {exc}")
             return {'CANCELLED'}
-        if document["profile_type"] == 'PARAMETRIC':
+        if document["profile_type"] == 'ASSEMBLY':
+            self.report({'INFO'}, "Loaded assembly. Use Assembly > Edit Assembly.")
+        elif document["profile_type"] == 'PARAMETRIC':
             self.report({'INFO'}, f"Loaded editable CPC preset '{obj.name}'")
         else:
             self.report({'INFO'}, f"Loaded static profile preset '{obj.name}'")
@@ -3735,7 +3977,7 @@ class CPC_OT_LoadUserProfile(Operator):
 class CPC_OT_DeleteUserProfile(Operator):
     bl_idname = "cpc.delete_user_profile"
     bl_label = "Delete User Profile"
-    bl_description = "Delete the selected .cpcprofile file and its generated thumbnail"
+    bl_description = "Delete the selected preset and its generated thumbnail"
     bl_options = {'REGISTER'}
 
     @classmethod
@@ -3760,7 +4002,7 @@ class CPC_OT_DeleteUserProfile(Operator):
 class CPC_OT_RefreshUserProfiles(Operator):
     bl_idname = "cpc.refresh_user_profiles"
     bl_label = "Refresh User Profiles"
-    bl_description = "Rescan .cpcprofile files and regenerate missing preview thumbnails"
+    bl_description = "Rescan profile and assembly presets and regenerate missing thumbnails"
     bl_options = {'REGISTER'}
 
     def execute(self, context):
@@ -3789,35 +4031,25 @@ class CPC_OT_SweepSelectedEdges(Operator):
 
         source = context.object
         try:
-            geometry.validate_bevel_profile(profile)
-            paths,cyclic_flags=geometry.selected_edge_paths_world(source,include_cyclic=True)
-            geometry.sweep_paths.validate_paths(paths,cyclic_flags,settings.sweep_path_mode)
-            # Resolve canonical profile placement only after input validation.
-            properties.ensure_profile_placement_applied(settings,context,profile)
-            coll=library.ensure_sweep_collection(context.scene)
-            sweep = geometry.create_sweep_path(
-                name=f"CPC_Sweep_{source.name}",world_paths=paths,profile_obj=profile,
-                collection=coll,resolution=settings.path_resolution,
-                twist_mode=settings.twist_mode,fill_caps=settings.fill_caps,
-                path_mode=settings.sweep_path_mode,cyclic_flags=cyclic_flags,
-            )
+            from . import edge_sets
+            paths,flags=geometry.selected_edge_paths_world(source,include_cyclic=True)
+            sweep=edge_sets.create(self,context,source,profile,paths,flags)
         except Exception as exc:
             self.report({'ERROR'},str(exc))
             return {'CANCELLED'}
 
-        bpy.ops.object.mode_set(mode='OBJECT')
-        for obj in context.selected_objects:
-            obj.select_set(False)
-        sweep.select_set(True)
-        context.view_layer.objects.active = sweep
-
-        _finish_sweep_settings(self,context,sweep,settings)
+        if not settings.sweep_keep_edit:
+            bpy.ops.object.mode_set(mode='OBJECT')
+            for obj in list(context.selected_objects):
+                obj.select_set(False)
+            sweep.select_set(True)
+            context.view_layer.objects.active = sweep
 
         self.report({'INFO'}, f"Created {sweep.get('cpc_path_mode', '3D')} sweep '{sweep.name}' from {len(paths)} edge path(s)")
         return {'FINISHED'}
 
 
-def _finish_sweep_settings(op,context,path,settings):
+def _finish_sweep_settings(op,context,path,settings,*,refresh=True):
     try:
         ok,message=geometry.ensure_smooth_by_angle(context,path,settings.smooth_angle,enabled=settings.smooth_by_angle)
     except Exception as exc:
@@ -3826,8 +4058,9 @@ def _finish_sweep_settings(op,context,path,settings):
     path["cpc_smooth_angle"]=float(settings.smooth_angle)
     if settings.smooth_by_angle and not ok:
         op.report({'WARNING'},f"Sweep updated, but smoothing unavailable: {message}")
-    context.view_layer.update()
-    viewport_overlay.tag_redraw_all(context)
+    if refresh:
+        context.view_layer.update()
+        viewport_overlay.tag_redraw_all(context)
 
 
 class CPC_OT_ApplyProfileToCurve(Operator):
@@ -3950,7 +4183,7 @@ class CPC_OT_MakeSweepProfileIndependent(Operator):
             copy.name=f"{source.name}_Independent"
             copy["cpc_profile_id"]=f"profile-{uuid.uuid4()}"
             # A detached library source must never offer overwrite of the original.
-            for key in ("cpc_user_preset_id","cpc_user_preset_type","cpc_library_metadata_json"):
+            for key in ("cpc_user_preset_id","cpc_user_preset_type","cpc_library_metadata_json","cpc_assembly_preset","cpc_assembly_digest"):
                 copy.pop(key,None)
             if records is not None:
                 copy["cpc_recipe_json"]=json.dumps(records,sort_keys=True)
@@ -4066,7 +4299,7 @@ class CPC_OT_ComponentResize(Operator):
             return False
         self._factor = factor
         context.workspace.status_text_set(
-            f"CPC Size {factor:.4f}× | Mouse scale • Type factor • Shift fine • Ctrl snap • Shift+Ctrl fine snap • Enter/LMB accept • Esc/RMB cancel"
+            f"CPC Size {factor:.4f}× | Type factor • Shift Fine • Ctrl Snap • Shift+Ctrl Fine Snap • Enter / Esc"
         )
         if context.area:
             context.area.tag_redraw()
@@ -4107,7 +4340,7 @@ class CPC_OT_ComponentResize(Operator):
             self._start_distance = 1.0
 
         context.workspace.status_text_set(
-            "CPC Size 1.0000× | Mouse scale • Type factor • Shift fine • Ctrl snap • Shift+Ctrl fine snap • Enter/LMB accept • Esc/RMB cancel"
+            "CPC Size 1.0000× | Type factor • Shift Fine • Ctrl Snap • Shift+Ctrl Fine Snap • Enter / Esc"
         )
         context.window_manager.modal_handler_add(self)
         return {'RUNNING_MODAL'}
@@ -4211,7 +4444,7 @@ class CPC_OT_ComponentRotate(Operator):
         delta = target - self._start_rotation
         context.workspace.status_text_set(
             f"CPC Part Rotation Δ {math.degrees(delta):.2f}° "
-            f"(Total {math.degrees(target):.2f}°) | Shift fine • Ctrl snap • Shift+Ctrl fine snap • Type angle • Enter/LMB accept • Esc/RMB cancel"
+            f"(Total {math.degrees(target):.2f}°) | Type angle • Shift Fine • Ctrl Snap • Shift+Ctrl Fine Snap • Enter / Esc"
         )
         if context.area:
             context.area.tag_redraw()
@@ -4226,7 +4459,7 @@ class CPC_OT_ComponentRotate(Operator):
         self._numeric = ""
         context.workspace.status_text_set(
             f"CPC Part Rotation 0.00° (Total {math.degrees(self._start_rotation):.2f}°) | "
-            "Shift fine • Ctrl snap • Shift+Ctrl fine snap • Type angle • Enter/LMB accept • Esc/RMB cancel"
+            "Type angle • Shift Fine • Ctrl Snap • Shift+Ctrl Fine Snap • Enter / Esc"
         )
         context.window_manager.modal_handler_add(self)
         return {'RUNNING_MODAL'}
@@ -4350,7 +4583,7 @@ class CPC_OT_ProfileResize(Operator):
         total = float(self._start_state["uniform_scale"]) * float(self._factor)
         context.workspace.status_text_set(
             f"CPC Profile Size {self._factor:.4f}× | Uniform Scale {total:.4f} | "
-            "Mouse scale • Type factor • Shift fine • Ctrl snap • Shift+Ctrl fine snap • Enter/LMB accept • Esc/RMB cancel"
+            "Type factor • Shift Fine • Ctrl Snap • Shift+Ctrl Fine Snap • Enter / Esc"
         )
 
     def _apply_factor(self, context, factor):
@@ -4743,6 +4976,7 @@ _CLASSES = (
     CPC_OT_PlacePart,
     CPC_OT_PlaceArchitecturalComponent,
     CPC_OT_RepeatAlongTangent,
+    CPC_OT_ComponentAssembly,
     CPC_OT_ViewportDimensionEdit,
     CPC_OT_SetEditAnchor,
     CPC_OT_AdjustPartRotation,
@@ -4794,6 +5028,8 @@ def register():
     keyconfig = getattr(bpy.context.window_manager.keyconfigs, "addon", None)
     if keyconfig is not None:
         km = keyconfig.keymaps.new(name='Object Mode', space_type='EMPTY')
+        kmi = km.keymap_items.new("cpc.component_handles", 'LEFTMOUSE', 'DOUBLE_CLICK')
+        _KEYMAPS.append((km, kmi))
         kmi = km.keymap_items.new("cpc.viewport_dimension_edit", 'E', 'PRESS')
         _KEYMAPS.append((km, kmi))
 

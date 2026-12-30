@@ -212,3 +212,8 @@ Later upstream edits may reposition the section through CPC connectivity, but CP
 If the selected continuation endpoint is already semantically connected downstream or hosted, Add Custom Bézier should refuse creation and tell the user to choose the opposite Edit Anchor or remove the existing downstream connection.
 
 This keeps the one-dimensional profile-chain workflow predictable and avoids accidental branching topology.
+
+
+## Dev 5 Bézier placement
+
+Keep both endpoints and the placement matrix fixed during handle adjustment. Hold snap metadata until the existing finalize path runs. Share handle picking and local XY projection with Edit Handles. Write preview controls directly during drag and regenerate once on acceptance. No schema changes. Adaptive curve fitting remains pending.
