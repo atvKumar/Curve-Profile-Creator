@@ -41,7 +41,18 @@ def data(m):
     return SimpleNamespace(paths=paths,lo=lo,hi=hi,box=box,ends=ends,anchors=anchors)
 
 def hit(d,p):
-    return min(((project(p,a,b)-p).length for path in d.paths for a,b in zip(path,path[1:])),default=1e12)
+    # Reject distant spans by their cached bounds before projecting the cursor.
+    if not hasattr(d,'segments'):
+        d.segments=[(a.x,a.y,b.x-a.x,b.y-a.y,(b-a).length_squared)
+                    for path in d.paths for a,b in zip(path,path[1:])]
+    best=math.inf
+    for x,y,dx,dy,length in d.segments:
+        u,v=p.x-x,p.y-y
+        if min(u*u,(u-dx)**2)>best and u*(u-dx)>0:continue
+        if min(v*v,(v-dy)**2)>best and v*(v-dy)>0:continue
+        t=max(0.,min(1.,(u*dx+v*dy)/length)) if length else 0.
+        best=min(best,(u-dx*t)**2+(v-dy*t)**2)
+    return math.sqrt(best)
 
 class Canvas:
     def __init__(self,c,target):
@@ -59,6 +70,9 @@ class Canvas:
         self.center=V((0,0))
         self.cache={}
         self.whole=False
+        self.hover=-1
+        self.left_pan=False
+        self.last_click=None
         self.handle_drag=False
         self.preview=False
         self.snap=self.pan=self.move=None
@@ -80,6 +94,7 @@ class Canvas:
         return self.cache[key]
 
     def touch(self):
+        self.hover=-1
         self.cache.clear()
         self.area.tag_redraw()
 
@@ -229,13 +244,17 @@ class Canvas:
             self.touch()
 
     def reset(self,revert=False):
-        if revert and self.mode:self.undo()
+        drag=self.mode=='DRAG'
+        if revert and self.mode and (not drag or self.dirty_drag):self.undo()
         self.mode=''
         self.handle_drag=False
         self.base=[]
         self.axis=self.snap=self.move=None
         self.error=''
-        self.touch()
+        if drag:
+            self.hover=-1
+            self.area.tag_redraw()
+        else:self.touch()
 
     def start(self,pick=None,drag=False,pointer=None):
         self.inserting=False
@@ -282,6 +301,7 @@ class Canvas:
             self.snap=None if bypass or ctrl else self.nearest(p)
             self.doc['origin']=list(self.snap[1] if self.snap else p)
         elif self.move:
+            if self.mode=='DRAG' and not self.dirty_drag:self.record()
             self.dirty_drag=True
             _,pick=self.move
             if self.last_move is None:
@@ -303,28 +323,46 @@ class Canvas:
                 if self.snap:self.snap=(self.snap[0],pick+delta)
             self.transform(translation=delta)
 
+    def picks(self,p):
+        radius=15*self.scale/self.zoom
+        found=[]
+        for i,m in enumerate(self.members):
+            d=self.view(m)
+            if not (d.lo.x-radius<=p.x<=d.hi.x+radius and d.lo.y-radius<=p.y<=d.hi.y+radius):continue
+            dist=hit(d,p)
+            q=min(d.anchors,key=lambda v:(p-v).length_squared)
+            near=(q-p).length<=radius
+            board=m['role']=='BOARD'
+            if dist<=radius:
+                rank=1 if board else 0
+            elif near and not board:rank=2
+            elif board:
+                t=model.frame(m).inverted() @ p.to_3d()
+                if not (0<=t.x<=m['width'] and 0<=t.y<=m['height']):continue
+                rank=4
+            elif d.lo.x<=p.x<=d.hi.x and d.lo.y<=p.y<=d.hi.y:rank=3
+            else:continue
+            found.append((rank,dist,-i,q if near else p))
+        return [(-i,q) for _,_,i,q in sorted(found,key=lambda v:v[:3])]
+
     def click(self,p):
         for kind,position in self.handles().items():
             if (self.screen(p)-position).length<=12*self.scale:
                 self.begin_transform(kind,p,True)
                 return
-        radius=12*self.scale/self.zoom
-        found=[]
-        for i,m in enumerate(self.members):
-            d=self.view(m)
-            q=min(d.anchors,key=lambda v:(p-v).length)
-            if (q-p).length<=radius:found.append((0,(q-p).length,-i,q))
-            elif hit(d,p)<radius:found.append((1,hit(d,p),-i,p))
-            elif m['role']=='BOARD':
-                t=model.frame(m).inverted() @ p.to_3d()
-                if 0<=t.x<=m['width'] and 0<=t.y<=m['height']:found.append((2,0,-i,p))
+        found=self.picks(p)
         if not found:
             self.whole=False
             self.index=-1
+            self.last_click=None
+            self.pan=p
+            self.left_pan=True
             return
-        _,_,i,q=min(found,key=lambda x:x[:3])
-        self.index=-i
-        self.record()
+        ids=[i for i,_ in found]
+        repeat=self.last_click is not None and (self.screen(p)-self.last_click).length<4*self.scale
+        choice=(ids.index(self.index)+1)%len(ids) if repeat and self.index in ids else 0
+        self.index,q=found[choice]
+        self.last_click=self.screen(p)
         self.start(q,True,p)
         self.press=p
 
@@ -344,6 +382,94 @@ def dotted(box):
         for i in range(n):
             out.extend((a.lerp(b,i/n),a.lerp(b,(i+.48)/n)))
     return out
+
+def arrow(origin,delta,label,color,scale):
+    """Use the same labels and colors on the canvas and on the swept section."""
+    if delta.length<1.e-5:return
+    u=delta.normalized()
+    side=V((-u.y,u.x))
+    tip=origin+u*48*scale
+    back=tip-u*9*scale
+    lines([origin,tip,tip,back+side*4*scale,tip,back-side*4*scale],color,2.)
+    blf.size(0,round(14*scale))
+    blf.color(0,*color)
+    pos=tip+u*17*scale
+    blf.position(0,pos.x-9*scale,pos.y-5*scale,0)
+    blf.draw(0,label)
+
+
+def section_axes(obj):
+    """Map the editor's original +X/+Y through current profile placement."""
+    from . import geometry
+    profile=geometry.sweep_profile(obj)
+    if profile:
+        if obj.data.dimensions!='2D':return None
+        sp=obj.data.splines[0]
+        pts=sp.bezier_points if sp.type=='BEZIER' else sp.points
+        if len(pts)<2:return None
+        p=pts[0].co.to_3d()
+        t=pts[1].co.to_3d()-p
+        if sp.type=='BEZIER' and pts[0].handle_right_type!='VECTOR':
+            t=pts[0].handle_right-p
+        if t.length<1.e-8:return None
+        t.normalize()
+        normal=V((0.,0.,1.))
+        # Native 2D bevels orient outer closed rings clockwise and holes
+        # counterclockwise independently of control point order.
+        if sp.use_cyclic_u:
+            def ring(s):
+                points=s.bezier_points if s.type=='BEZIER' else s.points
+                return [b.co.xy for b in points]
+            poly=ring(sp)
+            area=sum(a.cross(b) for a,b in zip(poly,poly[1:]+poly[:1]))
+            inside=False
+            for other in list(obj.data.splines)[1:]:
+                if not other.use_cyclic_u:continue
+                loop=ring(other)
+                for a,b in zip(loop,loop[1:]+loop[:1]):
+                    if (a.y>p.y)!=(b.y>p.y) and p.x<a.x+(p.y-a.y)*(b.x-a.x)/(b.y-a.y):
+                        inside=not inside
+            if (area>0)!=inside:t.negate()
+        frame=Matrix((t.cross(normal),normal,t)).transposed().to_4x4()
+        frame.translation=p
+    elif obj and obj.type=='CURVE' and obj.get(model.KEY):
+        profile=obj
+        frame=Matrix.Identity(4)
+    else:return None
+    basis=obj.matrix_world @ frame @ model.transforms.build_profile_placement_matrix(
+        model.transforms.profile_placement_state(profile))
+    return basis.translation, basis.col[0].to_3d(),basis.col[1].to_3d()
+
+
+def object_axes(c):
+    if not c.scene.cpc_settings.viewport_guides:return
+    if session or c.mode!='OBJECT' or not c.object or not c.object.select_get():return
+    settings=c.scene.cpc_settings
+    addon=c.preferences.addons.get(__package__)
+    if getattr(getattr(addon,'preferences',None),'ui_tab',settings.ui_tab) not in {'SWEEP','ASSEMBLY'}:return
+    axes=section_axes(c.object)
+    if not axes:return
+    from bpy_extras.view3d_utils import location_3d_to_region_2d
+    rv=c.region_data
+    if not rv:return
+    project=lambda q:location_3d_to_region_2d(c.region,rv,q)
+    p,x,y=axes
+    o=project(p)
+    if o is None:return
+    scale=overlay._ui_scale(c)
+    for axis,label,color in ((x,'+X',GOLD),(y,'+Y',MINT)):
+        unit=axis.normalized()
+        b=project(p+unit*max(.0001,rv.view_distance*.02))
+        if b is None:continue
+        if (b-o).length<1.5*scale:
+            # The depth direction is nearly end-on.
+            mark='⊙' if (rv.view_matrix.to_3x3() @ unit).z>0 else '⊗'
+            blf.size(0,round(14*scale))
+            blf.color(0,*color)
+            blf.position(0,o.x+8*scale,o.y+9*scale,0)
+            blf.draw(0,mark+' '+label)
+        else:arrow(o,b-o,label,color,scale)
+
 
 def draw_controls(s):
     for kind,p in s.handles().items():
@@ -433,10 +559,11 @@ def paint():
         if board and s.preview:continue
         d=s.view(m)
         active=(s.whole or i==s.index) and not s.preview
-        color=BLUE if active else GREY if board else WHITE
+        hovered=s.hover==i and not s.preview and not s.mode
+        color=BLUE if active else GOLD if hovered else GREY if board else WHITE
         for path in d.paths:
             pts=[s.screen(p) for p in path]
-            lines([v for a,b in zip(pts,pts[1:]) for v in (a,b)],color,2.5 if active else 1.6)
+            lines([v for a,b in zip(pts,pts[1:]) for v in (a,b)],color,2.5 if active or hovered else 1.6)
             if board:
                 a,b,c,e=pts[:4]
                 lines([p for j in range(1,13) for p in (a.lerp(b,j/13),e.lerp(c,j/13))],(.23,.27,.32,1),1)
@@ -448,6 +575,9 @@ def paint():
     if s.snap:
         overlay._draw_points([(*s.screen(s.snap[1]),0)],MINT,13*s.scale)
     lines([o+V(t) for t in ((-10,0),(10,0),(0,-10),(0,10))],GOLD,2)
+    if context.scene.cpc_settings.viewport_guides and not s.preview:
+        arrow(o,V((1,0)),'+X',GOLD,s.scale)
+        arrow(o,V((0,1)),'+Y',MINT,s.scale)
     draw_controls(s)
     draw_size(s,context)
     title="OUTPUT PREVIEW" if s.preview else "WHOLE ASSEMBLY" if s.whole else "ASSEMBLY"
@@ -599,27 +729,40 @@ class CPC_OT_Assembly(bpy.types.Operator):
         if not outside:
             outside=any(v.type!='WINDOW' and v.width>2 and v.height>2 and
                         v.x<=e.mouse_x<v.x+v.width and v.y<=e.mouse_y<v.y+v.height for v in s.area.regions)
-        if e.type=='MIDDLEMOUSE' and e.value=='RELEASE':s.pan=None
+        if e.value=='RELEASE' and (e.type=='MIDDLEMOUSE' or e.type=='LEFTMOUSE' and s.left_pan):
+            s.pan=None
+            s.left_pan=False
+            return {'RUNNING_MODAL'}
         if outside and not ((s.mode=='DRAG' or s.handle_drag) and e.type=='LEFTMOUSE' and e.value=='RELEASE'):
             return {'PASS_THROUGH'}
         p=s.world(mouse)
         key=e.type
         s.area.tag_redraw()
-        if s.mode in {'ROTATE','SCALE'}:
+        if key=='MIDDLEMOUSE' and e.value=='PRESS':
+            s.pan=p
+            s.left_pan=False
+            return {'RUNNING_MODAL'}
+        if key=='MOUSEMOVE' and s.pan is not None:
+            s.center+=s.pan-p
+            return {'RUNNING_MODAL'}
+        if key=='TRACKPADPAN':
+            s.center-=V((e.mouse_x-e.mouse_prev_x,e.mouse_y-e.mouse_prev_y))/s.zoom
+            return {'RUNNING_MODAL'}
+        if s.mode in {'ROTATE','SCALE'} and key not in {'WHEELUPMOUSE','WHEELDOWNMOUSE'}:
             s.gesture_event(e,p)
             return {'RUNNING_MODAL'}
         if key in {'WHEELUPMOUSE','WHEELDOWNMOUSE'}:
             s.zoom=max(1,min(1e9,s.zoom*(1.18 if key=='WHEELUPMOUSE' else 1/1.18)))
             s.center+=p-s.world(mouse)
-        elif key=='MIDDLEMOUSE' and e.value=='PRESS':s.pan=p
         elif key=='MOUSEMOVE':
-            if s.pan is not None:s.center+=s.pan-p
+            if not s.mode and not s.preview:
+                hits=s.picks(p)
+                s.hover=hits[0][0] if hits else -1
             elif s.mode!='DRAG' or s.dirty_drag or (s.press-p).length*s.zoom>3:
                 s.update(p,getattr(e,"alt",False),e.shift,e.ctrl)
         elif s.move and key in {'LEFT_CTRL','RIGHT_CTRL','LEFT_SHIFT','RIGHT_SHIFT','LEFT_ALT','RIGHT_ALT'}:
             if s.dirty_drag:s.update(p,getattr(e,"alt",False),e.shift,e.ctrl)
         elif key=='LEFTMOUSE' and e.value=='RELEASE' and s.mode=='DRAG':
-            if not s.dirty_drag:s.history.pop()
             s.reset()
         elif e.value=='PRESS':
             if key in {'RIGHTMOUSE','ESC'}:
@@ -630,6 +773,10 @@ class CPC_OT_Assembly(bpy.types.Operator):
             elif key=='HOME':s.fit()
             elif key=='N':return {'PASS_THROUGH'}
             elif not s.preview:
+                if key in {'G','R','S'} and not s.mode and not s.active and s.members:
+                    hits=s.picks(p)
+                    s.index=hits[0][0] if hits else 0
+                    s.whole=not hits
                 if key=='LEFTMOUSE':
                     if s.mode=='BACK':
                         try:board_pick(s,p)
@@ -662,8 +809,11 @@ class CPC_OT_Assembly(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
 def current(c):
-    for obj in (c.object,c.scene.cpc_settings.active_profile):
+    from . import geometry
+    for obj in (c.object,geometry.sweep_profile(c.object),c.scene.cpc_settings.active_profile):
         if obj and obj.get(model.KEY):return obj
+    only=[o for o in c.scene.objects if o.type=='CURVE' and o.get(model.KEY)]
+    if len(only)==1:return only[0]
     return None
 
 class CPC_OT_AssemblyAction(bpy.types.Operator):
@@ -856,6 +1006,8 @@ def panel(layout,c):
         layout.operator_context="INVOKE_DEFAULT"
         layout.operator("cpc.assembly",text="New Assembly",icon='ADD').edit=False
         obj=current(c)
+        if not obj or not (c.object and (c.object==obj or getattr(c.object.data,"bevel_object",None)==obj)):
+            layout.prop(settings,"active_profile",text="Profile / Assembly")
         if obj:
             box=layout.box()
             box.label(text=obj.name)
@@ -878,6 +1030,8 @@ def panel(layout,c):
             row=layout.row(align=True)
             row.prop(settings,"measure_fraction_mode",text="")
             row.prop(settings,"measure_denominator",text="Den")
+    if not s.mode:
+        layout.label(text="Pan with MMB • Click again to cycle")
     if s.mode:
         layout.label(text={"ROTATE":"Rotate • Shift fine, Ctrl snap","SCALE":"Scale • Shift fine, Ctrl snap","BACK":"Click a guide board edge","ORIGIN":"Pick the sweep origin","PLACE":"Click in viewport to place","DRAG":"Drag to move"}[s.mode])
         button(layout,'ABORT','Cancel action')

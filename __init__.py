@@ -1,4 +1,4 @@
-EXTENSION_VERSION = "0.6.0"
+EXTENSION_VERSION = "0.6.1"
 
 from . import user_profiles, properties, connected_transforms, viewport_overlay, operators, profile_optimizer, size_tools, curve_point_tools, dimension_tools, curve_conversion, bezier_handle_tools, component_handles, assembly_editor, edge_sets, ui
 

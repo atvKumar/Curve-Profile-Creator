@@ -965,6 +965,8 @@ class CPC_PT_Main(Panel):
             if current!=profile:
                 info.operator("cpc.use_sweep_profile",text="Use as Active",icon='EYEDROPPER')
             info.operator("cpc.make_sweep_profile_independent",text="Make Independent",icon='DUPLICATE')
+            info.operator_context='INVOKE_DEFAULT'
+            info.operator("cpc.fix_miters",text="Straighten + Miter",icon='MOD_BEVEL')
             info.operator("cpc.reverse_sweep_path",text="Reverse Path",icon='ARROW_LEFTRIGHT')
         adjust=box.box()
         target=current or profile

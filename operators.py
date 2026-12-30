@@ -4114,6 +4114,32 @@ class CPC_OT_ApplySweepSettings(Operator):
         return {'FINISHED'}
 
 
+class CPC_OT_FixMiters(Operator):
+    bl_idname="cpc.fix_miters"
+    bl_label="Straighten and Miter"
+    bl_description="Rebuild from corner points with Vector handles. Removes curved handles and redundant straight points"
+    bl_options={'REGISTER','UNDO'}
+
+    def invoke(self,c,event):
+        if any(bp.handle_left_type!='VECTOR' or bp.handle_right_type!='VECTOR'
+               for sp in c.object.data.splines for bp in sp.bezier_points):
+            return c.window_manager.invoke_confirm(self,event,message="Replace curved segments with straight edges?")
+        return self.execute(c)
+
+    @classmethod
+    def poll(cls,c):
+        return bool(geometry.sweep_profile(c.object) and geometry.is_sweep_target(c.object))
+
+    def execute(self,c):
+        try:geometry.fix_miters(c.object)
+        except (ValueError,RuntimeError) as exc:
+            self.report({'WARNING'},str(exc))
+            return {'CANCELLED'}
+        c.view_layer.update()
+        viewport_overlay.tag_redraw_all(c)
+        return {'FINISHED'}
+
+
 class CPC_OT_ReadSweepSettings(Operator):
     bl_idname="cpc.read_sweep_settings"
     bl_label="Read Selected Path Settings"
@@ -4127,7 +4153,7 @@ class CPC_OT_ReadSweepSettings(Operator):
     def execute(self,context):
         obj=context.object
         s=_settings(context)
-        s.sweep_path_mode=obj.data.dimensions
+        s.sweep_path_mode="AUTO" if obj.data.dimensions=="2D" and abs(obj.matrix_world.col[2].z)<.99999 else obj.data.dimensions
         s.path_resolution=obj.data.resolution_u
         s.twist_mode=obj.data.twist_mode
         s.fill_caps=obj.data.use_fill_caps
@@ -5001,6 +5027,7 @@ _CLASSES = (
     CPC_OT_SweepSelectedEdges,
     CPC_OT_ApplyProfileToCurve,
     CPC_OT_ApplySweepSettings,
+    CPC_OT_FixMiters,
     CPC_OT_ReadSweepSettings,
     CPC_OT_UseSweepProfile,
     CPC_OT_MakeSweepProfileIndependent,

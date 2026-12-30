@@ -870,6 +870,109 @@ def _add_vector_bezier_spline(curve, coords, cyclic=False):
     return spline
 
 
+def clean_run(points, closed):
+    """Drop intermediate samples on straight runs only. Preserve turns and ends."""
+    def redundant(a,b,c):
+        u,v=b-a,c-b
+        if u.dot(v)<=0:return False
+        cross=u.cross(v).length
+        return cross<=1.e-5*u.length*v.length and cross<=1.e-6*(c-a).length
+    result=[]
+    for p in points:
+        if result and (p-result[-1]).length<=1.e-9:continue
+        while len(result)>1 and redundant(result[-2],result[-1],p):
+            result.pop()
+        result.append(p)
+    if closed:
+        if len(result)>1 and (result[-1]-result[0]).length<=1.e-9:result.pop()
+        while len(result)>3:
+            if redundant(result[-2],result[-1],result[0]):result.pop()
+            elif redundant(result[-1],result[0],result[1]):result.pop(0)
+            else:break
+    return result
+
+
+def section_frame(paths, tolerance=1.e-6):
+    """An orthonormal local XY plane for Blender's native 2D miter solver."""
+    pts=[p for run in paths for p in run]
+    a=pts[0]
+    if max(abs(q.z-a.z) for q in pts)<=tolerance:return Matrix.Identity(3)
+    u=max((p-a for p in pts),key=lambda v:v.length_squared)
+    if u.length<1.e-8:return None
+    u.normalize()
+    n=max((u.cross(p-a) for p in pts),key=lambda v:v.length_squared)
+    if n.length<1.e-7:return None
+    n.normalize()
+    if any(abs(n.dot(p-a))>tolerance for p in pts):return None
+    # Stable facing for either traversal. XZ walls use -Y, YZ walls +X.
+    axis=max((2,1,0),key=lambda i:abs(n[i]))
+    if n[axis]*(-1 if axis==1 else 1)<0:n.negate()
+    ref=Vector((0,1,0)) if axis==0 else Vector((1,0,0))
+    y=n.cross(ref).normalized()
+    return Matrix((y.cross(n),y,n)).transposed()
+
+
+def write_runs(curve, paths, flags, origin, basis):
+    inv=basis.transposed()
+    for run,closed in zip(paths,flags):
+        local=[inv @ (p-origin) for p in run]
+        if curve.dimensions=='2D':
+            for p in local:p.z=0.
+        sp=_add_vector_bezier_spline(curve,local,cyclic=closed)
+        sp.resolution_u=curve.resolution_u
+        for bp in sp.bezier_points:bp.radius=1.
+
+
+def fix_miters(obj):
+    """Rebuild a selected straight-edged sweep without touching its source mesh."""
+    if not sweep_profile(obj) or not is_sweep_target(obj):
+        raise ValueError("Select an editable CPC sweep")
+    old=obj.data
+    if old.shape_keys or old.animation_data or obj.constraints or obj.animation_data or obj.children:
+        raise ValueError("Use a static sweep without shape keys, children or constraints")
+    if old.taper_object:raise ValueError("Remove the custom taper first")
+    world=obj.matrix_world.copy()
+    if not world.to_3x3().is_orthogonal or any(abs(v-1)>1.e-5 for v in world.to_scale()) or world.determinant()<0:
+        raise ValueError("Apply sweep scale before fixing miters")
+    paths=[];flags=[]
+    for sp in old.splines:
+        if sp.type not in {'BEZIER','POLY'}:raise ValueError("Choose a poly or Bézier edge sweep")
+        points=sp.bezier_points if sp.type=='BEZIER' else sp.points
+        if any(abs(p.tilt)>1.e-5 or abs(p.radius-1)>1.e-5 for p in points):
+            raise ValueError("Custom tilt or radius detected. Reset these first to keep uniform thickness")
+        flags.append(sp.use_cyclic_u)
+        paths.append(clean_run([p.co.to_3d().copy() for p in points],flags[-1]))
+    sweep_paths.validate_paths(paths,flags)
+    basis=section_frame(paths)
+    if basis is None:
+        if len(paths)==1 and len(paths[0])==2:
+            basis=Matrix.Identity(3)
+        else:raise ValueError("Sweep edges must share a plane. Split nonplanar runs into separate sweeps")
+    origin=paths[0][0].copy()
+    # Keep the local origin wherever it is already on the plane.
+    normal=basis.col[2]
+    origin=normal*origin.dot(normal)
+    data=old.copy()
+    try:
+        data.splines.clear()
+        data.dimensions='3D' if len(paths)==1 and len(paths[0])==2 and abs((paths[0][1]-paths[0][0]).z)>1.e-6 else '2D'
+        set_sweep_caps(data,old.use_fill_caps)
+        write_runs(data,paths,flags,origin,basis)
+        for src,dst in zip(old.splines,data.splines):
+            dst.material_index=src.material_index
+            dst.use_smooth=src.use_smooth
+        obj.data=data
+        obj.matrix_world=world @ Matrix.Translation(origin) @ basis.to_4x4()
+        obj["cpc_path_mode"]=data.dimensions
+        data.update_tag()
+    except Exception:
+        obj.data=old
+        obj.matrix_world=world
+        if not data.users:bpy.data.curves.remove(data)
+        raise
+    if not old.users:bpy.data.curves.remove(old)
+
+
 def create_sweep_path(
     name, world_paths, profile_obj, collection, resolution=4,
     twist_mode='MINIMUM', fill_caps=False, path_mode='AUTO',
@@ -883,8 +986,16 @@ def create_sweep_path(
         cyclic_flags=[len(p)>=3 and (p[0]-p[-1]).length<1e-7 for p in paths]
         paths=[p[:-1] if flag else p for p,flag in zip(paths,cyclic_flags)]
     flags=list(cyclic_flags)
+    if len(paths)!=len(flags):raise ValueError("Missing path information")
+    paths=[clean_run([Vector(p) for p in run],closed) for run,closed in zip(paths,flags)]
     mode,origin=sweep_paths.validate_paths(paths,flags,path_mode,planar_tolerance)
     origin=Vector(origin)
+    basis=Matrix.Identity(3)
+    if path_mode=='AUTO' and mode=='3D':
+        frame=section_frame(paths)
+        if frame is not None:
+            basis=frame
+            mode='2D'
     curve=bpy.data.curves.new(name=f"{name}_Curve",type='CURVE')
     obj=None
     try:
@@ -895,11 +1006,9 @@ def create_sweep_path(
         curve.bevel_object=profile_obj
         if mode=='3D': curve.twist_mode=twist_mode
         set_sweep_caps(curve,fill_caps)
-        for path,closed in zip(paths,flags):
-            local=[Vector((co.x-origin.x,co.y-origin.y,0.0 if mode=='2D' else co.z-origin.z)) for co in path]
-            _add_vector_bezier_spline(curve,local,cyclic=closed)
+        write_runs(curve,paths,flags,origin,basis)
         obj=bpy.data.objects.new(name,curve)
-        obj.location=origin
+        obj.matrix_world=Matrix.Translation(origin) @ basis.to_4x4()
         obj["cpc_sweep"]=True
         obj["cpc_profile_name"]=profile_obj.name
         obj["cpc_path_mode"]=mode
