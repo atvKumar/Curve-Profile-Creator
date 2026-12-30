@@ -1,5 +1,18 @@
 # Curve Profile Creator — Changelog
 
+## 0.6.0 — 30 December 2026
+
+Build reusable architectural assemblies and sweep them along saved mesh edges. This update also adds direct viewport editing, improved snapping and a larger preset preview.
+
+- **Assemblies.** Combine multiple profiles into one sweep section. Move, rotate, scale or flip individual members or the complete assembly. Add closure lines and use guide boards for positioning. Save the assembly to the library and reopen it for adjustments.
+- **Batch sweeps.** Save named edge sets in the Blender file. Assign different profiles or assemblies to window surrounds, sills and door jambs, then sweep the checked sets together.
+- **Direct editing.** Drag Bézier and component handles before confirming placement or return to a placed component. Adjust fillets, arc depth, fullness and Cyma bias. Use axis and grid snapping for precise alignment.
+- **Dimensions and presets.** Inspect lengths, junction angles and overall dimensions. Browse larger thumbnails with width, height and component details. Set the library folder and display units in Blender’s add-on preferences.
+
+Requires Blender 5.2 or newer. Guide boards stay out of sweep output. Check caps where outlines overlap and refresh saved edge sets after changing mesh topology.
+
+## Development history
+
 ## 0.6.0 Dev 8d • Larger Library preview
 
 The selected preset thumbnail takes 60% of the Library preview row and grows with the sidebar. Click it to browse the gallery. W and H show width and height in the selected library units. Both values sit beside the thumbnail in a compact, vertically centered column. Editable presets show the number of components, counting each packed component once. Assemblies show sweep profiles and any guide boards separately. Open and closed refer to the saved spline closure flags on the output geometry.
