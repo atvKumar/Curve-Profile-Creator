@@ -948,6 +948,9 @@ def _draw_2d():
         gpu.state.depth_test_set('NONE')
         modal_here = _modal_active_here(context)
         selected = _selected_semantic_target(context)
+        if not modal_here and enabled(context):
+            from . import assembly_editor
+            assembly_editor.object_axes(context)
         if measure:
             _draw_measurements(context)
             return

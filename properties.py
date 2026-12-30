@@ -584,6 +584,10 @@ def _initialise_loaded_cpc_state(_dummy=None):
     try:
         from . import architectural_components
         architectural_components.restore_loaded_instances(bpy.data.objects)
+        if not bpy.app.background:
+            from . import viewport_overlay
+            if any(getattr(getattr(sc,'cpc_settings',None),'viewport_guides',False) for sc in bpy.data.scenes):
+                viewport_overlay.ensure_handlers()
         for scene in bpy.data.scenes:
             if not hasattr(scene, "cpc_settings"):
                 continue
@@ -771,7 +775,7 @@ class CPC_AddonPreferences(AddonPreferences):
             ('SWEEP', "Sweep", "Apply a profile using Blender's native sweep"),
             ('ASSEMBLY', "Assembly", "Arrange completed mouldings"),
         ),
-        default='BUILD',
+        default='BUILD', update=_update_viewport_guides,
     )
 
     auto_place: BoolProperty(
@@ -842,7 +846,7 @@ class CPC_PG_Settings(PropertyGroup):
             ('SWEEP', "Sweep", "Apply a profile using Blender's native sweep"),
             ('ASSEMBLY', "Assembly", "Arrange completed mouldings"),
         ),
-        default='BUILD',
+        default='BUILD', update=_update_viewport_guides,
     )
 
     viewport_guides: BoolProperty(
@@ -1305,9 +1309,9 @@ class CPC_PG_Settings(PropertyGroup):
 
     sweep_path_mode: EnumProperty(
         name="Path Mode",
-        description="Auto uses 2D for horizontal coplanar edge selections; explicit 2D rejects nonplanar paths",
+        description="Auto keeps planar edge sweeps uniform, including vertical walls",
         items=(
-            ('AUTO', "Auto Planar", "Use 2D for horizontal coplanar selected edges, otherwise 3D"),
+            ('AUTO', "Auto Planar", "Use native miters for planar edge sets and 3D for nonplanar paths"),
             ('2D', "2D", "Use a planar path; reject nonplanar input rather than flatten it"),
             ('3D', "3D", "Always create a 3D path and use Blender twist calculation"),
         ),

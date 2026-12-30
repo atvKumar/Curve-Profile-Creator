@@ -1,8 +1,18 @@
-# Curve Profile Creator 0.6.0
+# Curve Profile Creator 0.6.1 Dev 9
 
 Create architectural mouldings in Blender, arrange profiles into reusable assemblies and sweep them along mesh edges or curves. CPC preserves editable construction data so you can revise the section after placement.
 
-**Blender 5.2 or newer** · GPL-3.0-or-later · [Release notes](docs/releases/0.6.0.md)
+**Blender 5.2 or newer** · GPL-3.0-or-later · Development build
+
+## Testing door and window trim
+
+For a new sweep from mesh edges, choose Auto Planar. Select the two jambs and the head. Leave the bottom open. CPC uses a 2D path in the wall plane, with Vector handles at the turns. Points along straight runs are removed from the generated curve only. Nonplanar runs still use 3D.
+
+For an existing straight-edged CPC sweep, select it in Object Mode and choose Sweep → Straighten + Miter. This rebuilds the path through its control points. Avoid using it on intentional arcs. Custom radii, tilt and taper must be reset first. Inspect the facing after conversion, especially on closed paths.
+
+With Viewport Guides enabled, the Assembly and Sweep tabs show gold +X and mint +Y at the start of a selected planar sweep. Match them to the arrows at the assembly origin. A circle with a dot points toward you and a cross points away.
+
+Open Edit Assembly from its sweep, active profile or the only assembly in the scene. Pan with the middle mouse button or drag empty canvas space. Hover to highlight and click repeatedly to cycle overlapping members. With nothing selected, G, R and S act on the member under the pointer, or the whole assembly over empty space.
 
 ## From a profile to a window surround
 
@@ -77,7 +87,7 @@ Maintainer testing on Blender 5.3 confirmed optimization, component-level adjust
 
 ## Documentation and release
 
-- [Release notes](docs/releases/0.6.0.md)
+- Development build
 - [0.5.0 validation record](docs/validation/0.5.0.md)
 - [0.5.0 build and submission checklist](docs/releases/0.5.0-build.md)
 - [Changelog](CHANGELOG.md)

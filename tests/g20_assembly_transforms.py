@@ -25,6 +25,33 @@ class Gestures(unittest.TestCase):
         x,y=self.s.screen(p)
         e=NS(**dict(dict(type=key,value=value,mouse_x=x,mouse_y=y,shift=False,ctrl=False,alt=False),**kw))
         self.assertEqual(ed.CPC_OT_Assembly.modal(NS(state=self.s),self.c,e),{'RUNNING_MODAL'})
+    def test_overlap_click_and_cache(self):
+        s=self.s
+        s.members.append(dict(s.members[0],id="overlap"))
+        s.index=-1
+        p=(.01,0)
+        self.send("MOUSEMOVE",p)
+        self.assertEqual(s.hover,2)
+        cached=s.view(s.members[0])
+        for i in (2,0):
+            self.send("LEFTMOUSE",p)
+            self.send("LEFTMOUSE",p,"RELEASE")
+            self.assertEqual(s.index,i)
+        self.assertIs(s.view(s.members[0]),cached)
+        self.assertFalse(s.history)
+    def test_empty_navigation(self):
+        s=self.s
+        s.index=-1
+        for key in ("LEFTMOUSE","MIDDLEMOUSE"):
+            before=s.center.copy()
+            self.send(key,(-.05,0))
+            self.send("MOUSEMOVE",(-.04,0))
+            self.send(key,(-.04,0),"RELEASE")
+            self.assertIsNone(s.pan)
+            self.assertAlmostEqual(s.center.x-before.x,-.01,places=5)
+        self.send("G",(.01,0))
+        self.assertEqual(s.index,0)
+        self.assertFalse(s.whole)
     def test_handles(self):
         s=self.s
         pivot=V((.02,.01))

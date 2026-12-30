@@ -1,5 +1,12 @@
 # Curve Profile Creator — Changelog
 
+## 0.6.1 Dev 9 — 30 December 2026
+
+- Auto Planar keeps the section uniform through planar door and window corners.
+- Mesh edge sweeps drop redundant straight points. Straighten + Miter repairs existing straight-edged CPC paths.
+- Matching section arrows indicate profile orientation in the viewport and assembly editor.
+- Assembly navigation works without a selected member. Hover, repeated clicks and cached edge picking help with overlapping profiles.
+
 ## 0.6.0 — 30 December 2026
 
 Build reusable architectural assemblies and sweep them along saved mesh edges. This update also adds direct viewport editing, improved snapping and a larger preset preview.
